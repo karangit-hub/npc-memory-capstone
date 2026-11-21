@@ -4,6 +4,7 @@ import re
 
 from memory_store import _keywords
 from retention_policy import personal_evidence
+from memory_lifecycle import personal_claim
 
 _CLAIM = re.compile(r"^(my\s+[^.!?\n]{1,100}?)\s+(?:is|are)\s+([^.!?\n]+)[.!]?$", re.I)
 _CORRECTION = re.compile(r"^(?:correction|actually|update)(?:\s*[:,]\s*|\s+)", re.I)
@@ -67,17 +68,21 @@ def safe_memory_reply(reply: str, question: str, statements: list[str]) -> str:
         correction = _CORRECTION.match(cleaned)
         if correction:
             cleaned = cleaned[correction.end():]
-        match = _CLAIM.fullmatch(cleaned)
-        if not match:
-            continue
-        topic, value = match.groups()
+        explicit = personal_claim(text)
+        if explicit:
+            topic, value, _is_correction = explicit
+        else:
+            match = _CLAIM.fullmatch(cleaned)
+            if not match:
+                continue
+            topic, value = match.groups()
         if not _normalize(value):
             continue
         topic_words = _keywords(topic)
         if not topic_words or not topic_words.issubset(query_words):
             continue
         key = _normalize(topic)
-        if correction:
+        if explicit and explicit[2]:
             topics[key] = {}
         topics.setdefault(key, {})[_normalize(value)] = text.strip()
     for alternatives in topics.values():
@@ -87,6 +92,15 @@ def safe_memory_reply(reply: str, question: str, statements: list[str]) -> str:
                 f'You previously said: “{first}” and “{second}” '
                 "I'm not sure which is current; could you clarify?"
             )
+    seen_topics = set()
+    for statement in reversed([*statements, question]):
+        claim = personal_claim(statement)
+        if not claim or claim[0] in seen_topics:
+            continue
+        seen_topics.add(claim[0])
+        if (claim and claim[2] and re.search(r"\b(?:now|again|changed\s+my\s+mind)\b", statement, re.I)
+                and _keywords(claim[0]) and _keywords(claim[0]).issubset(query_words)):
+            return f'Your current statement is: “{statement.strip()}”'
     if _FIRST_PERSON.search(reply):
         for statement in [*statements, question]:
             if len(statement) <= 600 and _normalize(reply) == _normalize(statement):

@@ -18,7 +18,7 @@ For each chat request, the backend reads the exact player/NPC pair's latest 10 m
 | backend/summary_audit.py | Read-only eligibility audit; no repair/delete mode |
 | backend/tests/ | Automated tests with disposable databases and mocked model responses |
 
-Historical retrieval, explicit summaries, and the browser prototype are implemented. The Unity village client has been added and run successfully; Unity has communicated with the documented FastAPI `/chat` endpoint and displayed an NPC response. Persistent memory remains the responsibility of the backend. Aftab's separate evaluation work remains outstanding. Controlled forgetting and semantic/vector retrieval are not implemented.
+Historical retrieval, explicit summaries, and the browser prototype are implemented. The Unity village client has been added and run successfully; Unity has communicated with the documented FastAPI `/chat` endpoint and displayed an NPC response. Persistent memory remains the responsibility of the backend. Aftab's separate evaluation work remains outstanding. Phase 3 adds opt-in, non-destructive memory suppression, protection, restoration, and explicit-correction links; see the [backend lifecycle guide](backend/README.md#phase-3-controlled-forgetting-without-deletion). Semantic/vector retrieval is not implemented. This backend phase does not change or revalidate Unity or evaluation work.
 
 
 ## Software requirements
@@ -121,7 +121,7 @@ Tests use temporary SQLite databases and mocked Ollama responses. They cover per
 - Qwen3 sometimes abstains even when a supporting home-location fact is in summary context. This remains unresolved. Source-based overview safeguards do not repair every specific-fact answer.
 - Keyword retrieval misses synonyms and some paraphrases. Personal-fact eligibility uses conservative English grammar rules, with false negatives and possible misinterpretations of complex language.
 - Speaker/conflict safeguards cover bounded overviews, exact copied user statements, and simple conflicting claims. Complex paraphrases, conflicts, hallucination, and prompt injection remain model-behavior limitations.
-- Summaries retain at most 16 complete source messages, 600 characters each, and 4,000 serialized context characters. Capacity errors do not evict data; ignored sources are not automatically replayed. No forgetting is performed.
+- Active summaries contain at most 16 complete personal source messages, 600 characters each, and 4,000 serialized context characters. Inactive entries remain archived and do not consume active capacity. Restoration checks both active limits atomically and never evicts data. Ignored sources are not automatically replayed. No background expiry runs.
 - Local demo routes are development tools, not production authentication. Player IDs scope data but are not authenticated identities. Keep the server on `127.0.0.1`; this is not a public multiplayer service.
 - Databases, logs, environments, secrets, and local reports are excluded from Git. Existing invalid summary rows are filtered and auditable; they are not physically repaired or deleted automatically.
 

@@ -6,6 +6,8 @@ from contextlib import closing
 from heapq import nlargest
 from pathlib import Path
 
+from memory_lifecycle import active_visibility, assistant_is_active, lifecycle_snapshot, record_user_statement, source_is_active
+
 
 DEFAULT_DB_PATH = Path(__file__).resolve().with_name("conversation_memory.sqlite3")
 RECENT_MESSAGE_LIMIT = 10
@@ -62,16 +64,10 @@ def save_conversation(
 ) -> None:
     """Commit both sides of a successful exchange together, or neither."""
     with closing(sqlite3.connect(db_path)) as connection, connection:
-        connection.executemany(
-            """
-            INSERT INTO messages (player_id, npc_id, role, content)
-            VALUES (?, ?, ?, ?)
-            """,
-            [
-                (player_id, npc_id, "user", user_message),
-                (player_id, npc_id, "assistant", npc_reply),
-            ],
-        )
+        statement = "INSERT INTO messages (player_id, npc_id, role, content) VALUES (?, ?, ?, ?)"
+        user_id = connection.execute(statement, (player_id, npc_id, "user", user_message)).lastrowid
+        connection.execute(statement, (player_id, npc_id, "assistant", npc_reply))
+        record_user_statement(connection, player_id, npc_id, user_id, user_message)
 
 
 def get_recent_messages(
@@ -84,7 +80,8 @@ def get_recent_messages(
     if limit < 0:
         raise ValueError("limit must be non-negative")
 
-    with closing(sqlite3.connect(db_path)) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
         return _get_recent_messages(connection, player_id, npc_id, limit)
 
 
@@ -93,14 +90,17 @@ def _get_recent_messages(
 ) -> list[dict[str, str]]:
     rows = connection.execute(
         """
-        SELECT role, content FROM messages
+        SELECT id, role, content FROM messages
         WHERE player_id = ? AND npc_id = ?
         ORDER BY id DESC LIMIT ?
         """,
         (player_id, npc_id, limit),
     ).fetchall()
 
-    return [{"role": role, "content": content} for role, content in reversed(rows)]
+    visibility = active_visibility(connection, player_id, npc_id)
+    return [{"role": role, "content": content} for source_id, role, content in reversed(rows)
+            if (role == "assistant" and assistant_is_active(source_id, visibility))
+            or (role == "user" and source_is_active(source_id, content, visibility))]
 
 
 def get_chat_context(
@@ -142,7 +142,8 @@ def _chat_context_snapshot(connection, player_id, npc_id, query, include_summary
         # Local import keeps basic history initialization independent of summaries.
         from summary_store import _read_summary, normalized_statement, summary_context
 
-        summary = summary_context(_read_summary(connection, player_id, npc_id), history)
+        summary = summary_context(_read_summary(connection, player_id, npc_id), history,
+                                  visibility=active_visibility(connection, player_id, npc_id))
         represented = [normalized_statement(m["content"]) for m in history if m["role"] == "user"]
         if summary:
             represented.extend(normalized_statement(e["statement"]) for e in summary["entries"])
@@ -164,12 +165,15 @@ def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
             (player_id, npc_id, RECENT_MESSAGE_LIMIT),
         ).fetchall()
         saved = _read_summary(connection, player_id, npc_id)
+        lifecycle = lifecycle_snapshot(connection, player_id, npc_id)
     return {
         "player_id": player_id, "npc_id": npc_id, "query": query,
         "recent_messages": [dict(zip(("message_id", "role", "content"), row)) for row in reversed(rows)],
         "keyword_memories": memories, "summary_context": summary,
         "saved_summary": saved, "summary_context_enabled": include_summary,
         "summary_retention_review": review_summary_retention(saved),
+        "active_recent_messages": _history,
+        "memory_lifecycle": lifecycle,
         "context_kind": "preview_for_next_request",
     }
 
@@ -232,7 +236,8 @@ def get_relevant_memories(
     """
     if limit < 0 or max_chars < 0:
         raise ValueError("limit and max_chars must be non-negative")
-    with closing(sqlite3.connect(db_path)) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
         return _get_relevant_memories(
             connection, player_id, npc_id, query, limit, max_chars
         )
@@ -264,13 +269,15 @@ def _get_relevant_memories(
         """,
         (player_id, npc_id, player_id, npc_id, RECENT_MESSAGE_LIMIT),
     )
+    visibility = active_visibility(connection, player_id, npc_id)
     # Stream the archive and retain only the best three candidates in memory.
     ranked = nlargest(
         limit,
         (
             (score, message_id, content)
             for message_id, content in rows
-            if (score := len(keywords & _keywords(content))) > 0
+            if source_is_active(message_id, content, visibility)
+            and (score := len(keywords & _keywords(content))) > 0
         ),
     )
 

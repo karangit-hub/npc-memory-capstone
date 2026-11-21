@@ -1,0 +1,7 @@
+# Security patches verified together; constraints do not install optional extras.
+certifi==2026.11.20
+dnspython==2.9.2
+opentelemetry-api==1.45.2
+# Required together by an existing installation of the OpenTelemetry SDK.
+opentelemetry-sdk==1.45.2
+opentelemetry-semantic-conventions==0.66b2

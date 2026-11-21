@@ -41,6 +41,8 @@ async def summarize_pair(player_id: str, npc_id: str, db_path: str | Path, *, cl
     if not batch["sources"]:
         return {"status": "noop", "processed_source_ids": [],
                 "summary": get_summary(player_id, npc_id, db_path)}
+    inactive = set(batch.get("inactive_source_ids", []))
+    selection_sources = [s for s in batch["sources"] if s["message_id"] not in inactive]
     messages = [
         {"role": "system", "content": (
             "Select important player-provided statements for an extractive memory "
@@ -66,7 +68,7 @@ async def summarize_pair(player_id: str, npc_id: str, db_path: str | Path, *, cl
             "Do not invent or rewrite any statement. Output only JSON "
             "matching the supplied schema."
         )},
-        {"role": "user", "content": json.dumps({"source_user_messages": batch["sources"]}, ensure_ascii=False)},
+        {"role": "user", "content": json.dumps({"source_user_messages": selection_sources}, ensure_ascii=False)},
     ]
 
     async def generate(llm):
@@ -76,22 +78,32 @@ async def summarize_pair(player_id: str, npc_id: str, db_path: str | Path, *, cl
             stream=False, think=False,
         )
 
-    if client is None:
+    if not selection_sources:
+        selection = None
+    elif client is None:
         async with AsyncClient(host="http://127.0.0.1:11434", timeout=120.0) as llm:
             response = await generate(llm)
     else:
         response = await generate(client)
-    if not response.message.content:
-        raise SummaryError("Ollama returned no summary selection")
-    selection = SummarySelection.model_validate_json(response.message.content)
+    if selection_sources:
+        if not response.message.content:
+            raise SummaryError("Ollama returned no summary selection")
+        selection = SummarySelection.model_validate_json(response.message.content)
+    decisions = [d.model_dump() for d in selection.decisions] if selection else []
+    decisions.extend({"message_id": source_id, "category": "ignore"} for source_id in sorted(inactive))
     summary = publish_summary_batch(
-        batch, [decision.model_dump() for decision in selection.decisions], MODEL, db_path
+        batch, decisions, MODEL, db_path
     )
+    reviews = []
+    published_ids = {entry["source_message_id"] for entry in summary["entries"]}
+    for source in batch["sources"]:
+        review = retention_decision(source, next(d["category"] for d in decisions if d["message_id"] == source["message_id"]))
+        if source["message_id"] not in published_ids and (source["message_id"] in inactive or review["retained"]):
+            review.update(retained=False, effective_category="ignore", reason="Inactive lifecycle source")
+        reviews.append(review)
     return {"status": "updated", "processed_source_ids": [s["message_id"] for s in batch["sources"]],
             "summary": summary,
-            "selection_review": [retention_decision(source, next(
-                d.category for d in selection.decisions if d.message_id == source["message_id"]
-            )) for source in batch["sources"]]}
+            "selection_review": reviews}
 
 
 def main():

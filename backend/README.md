@@ -137,8 +137,9 @@ was never provided. Semantic retrieval has not been implemented.
 
 Summary context can make a retained tea statement available for that paraphrase
 without depending on a shared keyword. It does not implement semantic/vector
-search. There is still no controlled forgetting, automatic expiry, or Unity
-integration.
+search. The optional Phase 3 lifecycle below adds non-destructive suppression;
+background expiry and semantic retrieval remain absent. Unity work is maintained
+separately and was not changed or functionally verified in this backend phase.
 
 ## Phase 2: explicit extractive summarization
 
@@ -194,7 +195,7 @@ messages. Concurrent stale jobs fail their version check rather than overwriting
 another job. On model, parsing, validation, source-change, or capacity failure,
 the previous summary and watermark remain intact and messages are unchanged.
 
-Limits: **16 retained source messages**, **600 characters per complete statement**,
+Limits: **16 active personal source messages**, **600 characters per complete statement**,
 and **4,000 characters for the entire serialized summary context**, including
 JSON metadata/escaping. Selected overlong messages or a full summary cause an
 explicit failure; facts are never silently truncated or evicted. An input source
@@ -342,8 +343,9 @@ messages never become evidence for either guard.
 These guards do not perform semantic conflict detection. Complex statements,
 paraphrased first-person replies, nuanced corrections, and unsupported model
 explanations outside the recognized forms remain limitations. Summaries still
-require the CLI; there is no automatic summarization, forgetting, or vector
-retrieval. The existing Phase 2 capacity and classification limitations remain.
+require the CLI; there is no automatic summarization or vector retrieval.
+Phase 3 lifecycle controls below are explicit and preserve stored records.
+The existing Phase 2 capacity and classification limitations remain.
 
 ### Initial live validation and review limits
 
@@ -444,8 +446,8 @@ Proposed physical repair, **not performed or exposed as an API**:
 4. Audit again and compare all unaffected rows. Retain the backup for rollback.
 
 This would be correction of a misclassified derived entry, not a forgetting
-policy. No physical repair has been run. Old ineligible entries continue to
-count toward stored-entry capacity until an approved repair is performed.
+policy. No physical repair has been run. Old ineligible entries remain stored
+and auditable, but do not consume active personal-summary capacity.
 
 The endpoints and JSON formats remain unchanged:
 
@@ -505,3 +507,271 @@ python -B -m unittest discover -s tests -p test_memory_store.py -v
 The project `.gitignore` excludes `.venv`, `__pycache__`, `.env`, and SQLite
 database files (including journal/WAL files). If any were already tracked by
 Git, ignore rules do not automatically untrack them.
+
+## Phase 3: controlled forgetting without deletion
+
+`memory_lifecycle.py` adds explicit, reversible control over which source
+messages may enter active memory. **No original message or summary entry is
+deleted or rewritten.** Eligibility in `retention_policy.py` still decides what
+counts as a personal fact; lifecycle state separately decides whether an
+otherwise valid source is available now.
+
+| State/flag | Active-context behavior |
+|---|---|
+| Active | Eligible for recent, keyword, and saved-summary context |
+| Suppressed (archived) | Retained and auditable, excluded from active context |
+| Protected | Independent flag; exempt from the optional age-based sweep |
+| Superseded | Excluded from current context, with a link to the explicit correcting source |
+
+Protection does not prevent a deliberate developer suppression or an explicit
+player correction. Restoring a suppressed source retains protection. If that
+source was also corrected, restore returns it to **superseded**, not to active;
+it cannot silently resurrect an obsolete claim. Suppressing a correction does
+not revive the earlier value. Both unavailable means uncertainty, not fallback
+to the archived claim.
+
+### Additive schema and opt-in initialization
+
+There is no lifecycle migration during startup, ordinary reads, or summary
+generation. A database with no lifecycle tables retains legacy active behavior.
+Initialization is an explicit developer command against an existing disposable
+database. Lifecycle commands refuse both the original conversation database and
+the existing default browser-demo database, including aliases/hard links.
+
+Two additive tables leave `messages` and both summary tables unchanged:
+
+- `memory_lifecycle`: exact player/NPC/source-message primary key, source SHA-256,
+  active/suppressed/superseded state, protected flag, correcting source ID,
+  enrollment/update timestamps, and reason.
+- `memory_lifecycle_events`: append-only action history with original source ID,
+  previous/resulting state, protection, correction reference, reason, and time.
+
+Initialization enrolls the selected pair's existing user messages in source-ID
+order and recognizes supported explicit corrections. Once the schema is enabled,
+future successful exchanges in that disposable database register their own
+pair's user source and correction metadata atomically with both chat messages.
+All mutations use short `BEGIN IMMEDIATE` transactions. Invalid operations roll
+back together; repeats do not append duplicate action events. Source IDs must
+belong to the exact pair and have user role; hashes and correction-target scope
+are revalidated on reads. No transaction remains open during model generation.
+
+### Consistent context and explicit corrections
+
+Recent history, keywords, summary visibility and lifecycle state share the same
+SQLite read snapshot. Hidden sources are excluded before keyword ranking and
+from summary and reply-safeguard evidence. Case/whitespace-normalized exact
+duplicate user statements are also withheld while any copy is manually
+suppressed. Supersession instead applies to original source IDs, allowing a
+later explicit return to an earlier preference without reviving the old record.
+
+Stored assistant replies can repeat a fact long after its original source.
+Replies **before the earliest hidden source or its suppressed duplicate remain
+available**: those turns could not have consumed that later source. Replies at
+or after that cutoff are withheld because historical replies lack complete
+per-fact provenance. This preserves safe earlier dialogue while retaining
+conservative filtering of later echoes. The inspector reports the cutoff as
+`assistant_history_cutoff_id`. The recent window remains the latest
+10 original individual messages before filtering; missing turns are not filled
+with older messages. Once all inactive sources are restored, ordinary assistant
+history becomes available again. Superseded sources remain inactive.
+
+The inspector preserves raw archive views and adds **Memory lifecycle** and
+**Active recent context** panels. Loading the chat view uses active recent turns;
+raw history, summary entries, source IDs and audit events remain inspectable.
+Inspector reads never change metadata. No mutation, expiry, reset, or
+summary-generation HTTP endpoint was added. Existing `/chat` JSON is unchanged.
+
+Correction detection is intentionally narrow: complete simple `My ... is/are ...`
+assertions with `Correction`, `Actually`, `Update`, an explicit `now` value,
+an `again` suffix, or an `I changed my mind.` preface.
+For example, `My favorite weapon is now an axe.` supersedes a prior differently
+valued `My favorite weapon is a silver spear.` for that exact pair/topic. Each
+old source keeps its original text and correction link; chains are preserved.
+An ordinary different value without an explicit marker remains an unresolved
+conflict. Confirmation questions, hypothetical/complex alternatives and
+unrecognized wording do not authorize supersession. The narrow reply guard
+quotes supported current correction/reversion statements rather than inventing
+an explanation. `I changed my mind. My favorite weapon is a silver spear again.`
+can supersede the axe claim while preserving the original spear-to-axe-to-spear
+source links. `now` and `again` are ignored when comparing factual values, so
+equivalent values do not create a false conflict. A negative statement such as
+`Correction: my favorite weapon is not an axe.` does not establish a replacement
+value and cannot automatically supersede an earlier positive claim. The source
+and its negation remain stored. Correction links validate the replacement's
+hash, exact scope, user role, topic, marker and later source ID, not merely its
+existence. Invalid links fail closed and require review rather than silent repair.
+
+Explicit summary generation excludes inactive sources from the model's input
+and rechecks visibility at publication. Even an all-inactive batch can advance
+its coverage watermark without a model call; no retained facts are deleted.
+Restoring an already-processed source makes it available to recent/keyword
+retrieval and to any existing saved summary entry. If it was never summarized
+before suppression, restore does not automatically recreate a summary or rewind
+the watermark. The **16 active-source / 4,000 serialized-character** limits apply
+to the active personal summary, not archived entries. New active summary entries
+can be appended while older inactive entries remain stored. Restoring an entry
+rechecks both active limits inside the same write transaction; exceeding either
+limit rejects the operation and rolls back its state and audit event. No entry
+is deleted or evicted to make room. Archival storage may therefore grow, and
+large histories still add read/validation cost. No schema redesign is required.
+
+### Safe developer commands (PowerShell, from backend)
+
+Create a **new** disposable demo path; do not use either existing database:
+
+```powershell
+$phase3Db = Join-Path ([IO.Path]::GetTempPath()) ("npc-phase3-" + [guid]::NewGuid().ToString() + ".sqlite3")
+Write-Output $phase3Db
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_demo.ps1 -DatabasePath $phase3Db -Port 8002
+```
+
+In another terminal, set `$phase3Db` to that exact printed path and run these
+commands before chatting, or enroll existing test messages afterward:
+
+```powershell
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur init
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur inspect
+```
+
+Read the real source IDs from the inspector/audit. Substitute an inspected ID
+for `1`; the following commands only change metadata for that exact source:
+
+```powershell
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur suppress --source-id 1 --reason "temporary test suppression"
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur restore --source-id 1
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur protect --source-id 1
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur unprotect --source-id 1
+```
+
+`supersede --source-id OLD --replacement-id NEW` requires a later, active,
+supported explicit correction of the same topic. It cannot redirect an existing
+correction link. Automatic recognition normally makes that command unnecessary.
+Summary generation remains the existing explicit CLI with `--db $phase3Db`.
+
+**No age-based sweep runs automatically.** `expire` without both a threshold
+and explicitly selected candidate IDs is disabled. An optional developer sweep
+only suppresses old, active, unprotected, non-personal candidates:
+
+```powershell
+.\.venv\Scripts\python.exe -B .\memory_lifecycle.py --db $phase3Db --player-id karan --npc-id Arthur expire --older-than-days 30 --source-id 1
+```
+
+Age means time since metadata enrollment, because old conversation rows have no
+timestamps. Recognized personal facts are skipped regardless of age; protect
+important statements with unfamiliar wording too. The expiry command is an
+age-assisted developer operation, not a scheduled forgetting service.
+
+### Verification and remaining limits
+
+Run the full suite as documented above, or the lifecycle regressions alone:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_memory_lifecycle.py -v
+```
+
+Tests use disposable databases and cover suppression/restoration across context
+paths, source preservation, protection and optional expiry, corrections versus
+ambiguous conflicts, isolation, duplicate statements, real SQLite rollback,
+concurrent snapshot reads, repeated operations, CLI commands, browser/API
+compatibility, model-input exclusion and fresh-process persistence.
+
+This is non-destructive context control, not secure erasure or semantic memory.
+Paraphrased duplicates, user quotations in other active messages, the current
+player request, and unrecognized equivalent claims can still supply the same
+fact. A model can guess or hallucinate without evidence. Raw archive inspection
+and already displayed browser bubbles still show saved text. An in-flight chat
+uses its initial snapshot: a suppression made during generation takes full
+effect on the next request, and cannot revoke data already sent to Ollama.
+No model transaction lock is held to prevent that race. Complex corrections,
+synonyms and multilingual facts need developer review; no vector search or
+semantic conflict resolution was added. Optional expiry must be applied only
+to explicitly reviewed candidates. The previously observed home-location recall
+abstention remains an unresolved model-quality limitation.
+
+The November 21, 2026 Phase 3 validation passed **143 automated tests** (the
+109-test baseline plus 34 lifecycle regressions). Actual local Qwen3 testing
+used a fresh disposable database, two real backend process restarts, and fixed
+model settings. All 10 memory checks met expectations after backend safeguards;
+raw model replies met 6 of 10. Four raw replies incorrectly abstained despite
+available evidence, so the source-based current-fact and overview guards remain
+material to the observed results. No real or existing demo data was migrated.
+
+## Targeted security remediation and Phase 3 review
+
+The security patch set was verified through official PyPI over certificate-checked
+HTTPS. Downloaded wheels were checked against PyPI SHA-256 digests and tested in
+an isolated copy of the installed environment before changing the backend venv.
+No package source builds or TLS-verification bypasses were used.
+
+| Package | Before | Patched |
+|---|---|---|
+| certifi | 2026.7.22 | 2026.11.20 |
+| dnspython | 2.9.0 | 2.9.2 |
+| opentelemetry-api | 1.45.1 | 1.45.2 |
+| opentelemetry-sdk | 1.45.1 | 1.45.2 |
+| opentelemetry-semantic-conventions | 0.66b1 | 0.66b2 |
+
+The SDK and semantic-conventions updates are required companions: their earlier
+versions pin the vulnerable API exactly. Dependency paths include
+HTTPX/HTTPCore -> certifi, email-validator -> dnspython, and FastAPI ->
+opentelemetry-api. No unrelated package versions were changed. The five patched
+versions had no matching advisories in the post-update OSV check; this is not a
+claim that the whole interpreter/tooling stack is vulnerability-free.
+
+`requirements.txt` loads `security-constraints.txt`, preserving the existing five
+direct runtime pins while constraining these transitive security versions.
+Constraints do not install optional SDK/email extras into a minimal environment.
+Use the requirements file rather than independently reinstalling old transitive
+versions:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\requirements.txt
+.\.venv\Scripts\python.exe -B -m pip check
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+```
+
+The isolated compatibility check passed 56 API/lifecycle tests before the patch
+set was applied. Regression tests then reproduced and fixed preference reversion,
+superseded-duplicate blocking, overbroad assistant-history removal, insufficient
+correction-reference validation, loss of explicit suppression during manual
+supersession, negative corrections treated as replacement values, equivalent
+values misclassified as conflicts, and archived summaries consuming active
+capacity. The restore-capacity check includes audit rollback.
+
+`memory_prompt.py` now constructs a 291-word evidence-first prompt instead of
+the earlier 633-word summary-enabled prompt. It first directs the model to use
+player statements as evidence, scopes historical-question attribution to actual
+reports of prior questions, and applies the uncertainty fallback only after
+checking supplied evidence. Source excerpts remain quoted user data; instructions
+inside them remain untrusted. On three frozen prior failure contexts with the
+same model/options, the shorter prompt removed contradictory abstention in two
+fact-recall cases. The overview still added an unnecessary unknown-information
+topic. The full rerun also retained raw-model failures; no semantic retrieval or
+guarantee of perfect recall is claimed.
+
+Earlier unrelated assistant turns are preserved, but later unrelated turns can
+still be withheld because complete response provenance is not stored. Exact
+manual suppression remains conservative across matching copies; a newly asserted
+equivalent fact may need an explicit restore. Previously enrolled records are
+not silently reclassified after a grammar update. Invalid old correction links
+raise a validation error and require review. Original archives, existing demo
+data, and earlier evaluation reports are never repaired by these tests.
+
+System Python remains 3.12.10, system Git remains 2.56.0.windows.2, and pip remains
+25.0.1. Patched interpreter/TLS/SQLite and Git maintenance, and installer security
+updates, remain a separately approved task. No interpreter, Git, VS Code, Ollama
+runtime, or Qwen3 weights were replaced. The Starlette TestClient HTTPX-to-HTTPX2
+deprecation warning remains; migrating that test dependency is outside this patch
+set. The prior home-location recall limitation has not been declared fixed.
+
+Final remediation validation: **154 automated tests passed** (143 existing plus
+11 focused regressions). The unchanged Qwen3 weights/settings produced 15 chat
+responses, including 12 scored memory/continuity checks: application answers were
+fully correct on 12/12, raw answers on 10/12. Two raw answers were partially
+correct: one gave the supported reversion and then contradicted it with an
+uncertainty sentence; one overview added an unasked unknown-information topic.
+Both raw failures were preserved rather than replaced by the safeguarded score.
+Two real backend restarts verified suppressed/restored persistence. This small
+matrix differs from the earlier 10-check matrix and is not a general accuracy
+benchmark. Original/demo databases, prior logs/reports and Unity files were
+unchanged. No commit, push, merge, model download or system upgrade was performed.
