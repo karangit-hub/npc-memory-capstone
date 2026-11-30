@@ -88,8 +88,9 @@ On the same computer, Unity's `BackendConfig` uses `baseUrl=http://127.0.0.1:800
 `chatPath=/chat`, fields `player_id`, `npc_id`, `message`, and `replyField=reply`.
 These match the existing client. Send one request at a time and wait for its
 reply before switching NPCs: the current Unity dialogue panel does not guard
-against overlapping requests or stale callbacks. See the
-[repository audit](../QUALITY_AUDIT.md) for Rajan's follow-up items.
+against overlapping requests or stale callbacks. Before making a standalone Unity build, Rajan should also correct the Build Settings
+scene reference from missing `Assets/Scenes/SampleScene.unity` to the included
+`Assets/Scenes/Village.unity` and verify the build.
 Generation can be slow on a cold model. The existing Unity timeout is 120 seconds.
 Unity Editor gameplay was not rerun during this backend release validation.
 
