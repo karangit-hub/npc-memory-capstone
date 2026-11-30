@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import sqlite3
 import subprocess
@@ -22,7 +21,7 @@ from memory_lifecycle import (
 )
 from memory_store import (
     DEFAULT_DB_PATH, get_chat_context_with_summary, get_recent_messages,
-    get_relevant_memories, init_db, inspect_chat_context, save_conversation,
+    get_relevant_memories, init_db, save_conversation,
 )
 from reply_safety import evidence_statements, safe_memory_reply
 from summarizer import summarize_pair

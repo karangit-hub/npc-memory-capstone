@@ -10,25 +10,21 @@ their counts and security-scan observations describe those historical runs.
 For a fresh checkout, start with the [project setup guide](../README.md), which
 covers Python 3.12, virtual-environment installation from `requirements.txt`,
 Ollama installation, and explicitly downloading `qwen3:8b` when absent.
-The absolute Windows paths below describe the original local demonstration;
-substitute your checkout/demo paths or use the portable root-guide commands.
 
 For personal browser testing, see [Local browser demo](#local-browser-demo).
 The launcher uses a separate disposable DB and binds only to `127.0.0.1`.
 
-The existing FastAPI backend still uses local Ollama with `qwen3:8b`.
-The existing SQLite conversation history now includes Phase 1 long-term
-retrieval: a deterministic keyword baseline over older player statements.
-Phase 2 adds developer-controlled persistent **extractive** summaries: Qwen3
-selects important older user messages, and the application stores their complete
-original text with provenance. This adds two SQLite tables only when explicitly
-requested on a disposable database. No new packages are required; this is not
-the full MemoryRepository research architecture.
+The backend combines local `qwen3:8b`, persistent conversation history,
+historical keyword retrieval and explicit extractive summaries. Qwen3 classifies
+older user statements; application rules validate which complete source messages
+are retained. Lifecycle controls and assistant provenance require explicit
+initialization on a disposable database. This implements selected mechanisms,
+not the full MemoryRepository research architecture.
 
-On application startup, `memory_store.py` creates `conversation_memory.sqlite3`
-beside `main.py` if needed. Restarting the backend preserves existing history.
-The database path is resolved relative to the Python file, independently of
-the shell's working directory.
+On startup, `memory_store.py` initializes the configured conversation database
+if needed. The default is `conversation_memory.sqlite3` beside `main.py`;
+`NPC_DATABASE_PATH` overrides it. Relative overrides resolve from the working
+directory. Restarting with the same path preserves existing history.
 
 For each `/chat` request, the backend:
 
@@ -81,9 +77,10 @@ histories. IDs remain exact and case-sensitive.
   provenance. Retrieval reads existing rows without generating facts or writing
   memory records. Character caps include any contextual text in the excerpts.
 
-The API uses `get_chat_context_with_summary()` to obtain all enabled blocks in
-one explicit `BEGIN` read transaction. The Phase 1 `get_chat_context()` interface
-still returns only recent and keyword history. Standalone `get_recent_messages()` and
+The API uses `get_generation_context()` to obtain all enabled blocks and capture
+provenance in one explicit `BEGIN` read transaction. The compatible
+`get_chat_context_with_summary()` and `get_chat_context()` helpers return three
+and two context values respectively. Standalone `get_recent_messages()` and
 `get_relevant_memories()` helpers remain available, but separate calls to them
 do not share a snapshot. SQLite's existing journal configuration is unchanged:
 rollback-journal writers may briefly wait for a reader; WAL readers can coexist
@@ -103,8 +100,7 @@ earlier assistant guess is not a user fact. Without support, the NPC should say
 exactly `I don't have that information in the available context.` The system
 prompt requires this brief fallback without guesses, fictional details, or
 recommendations. It explicitly states that the fictional village supplies no
-evidence about the player's personal life, and gives unknown location, event,
-and preference examples. Supported facts can still be answered normally.
+evidence about the player's personal life. Supported facts can still be answered normally.
 Fictional world knowledge and assumptions must remain separate from user facts.
 A failed keyword lookup is **not** proof that the player never stated a fact.
 No memory block is added when retrieval has no relevant matches.
@@ -128,8 +124,9 @@ variants, paraphrases without shared keywords, and word inflections may not
 match. Any shared non-stopword can produce a weak match. The stopword list is
 English-oriented; longer messages with more matching words may rank higher.
 Sentence/window selection is lexical, not factual extraction; it can still omit
-context, split an overlong sentence, or select a weak match. Conflicting old statements
-are not resolved; recency only breaks equal-score ties.
+context, split an overlong sentence, or select a weak match. Keyword ranking does
+not resolve conflicting statements; recency only breaks equal-score ties.
+Lifecycle rules handle supported explicit corrections separately.
 
 Retrieval scans all older user messages for the pair on each substantive query;
 it retains only the best three candidates in Python, but scan time grows with
@@ -190,10 +187,11 @@ Publication opens a short `BEGIN IMMEDIATE` transaction, checks the expected
 summary version and exact source text again, appends selected entries, and
 atomically advances the watermark. Previously retained claims are not replaced;
 conflicting statements and explicit corrections remain separately sourced.
-Entries are labelled `unverified_user_statement` in model context. Conflict
-handling is conservative: the chat model must describe disagreement or
-uncertainty instead of silently choosing a newer value. Semantic conflict
-detection and resolution are not implemented; selection can still miss facts.
+The inspected summary labels entries `unverified_user_statement`; model input
+uses `evidence_type=player_provided_statement` without changing stored truth status.
+Supported explicit corrections can supersede earlier claims when lifecycle is
+enabled. Other conflicts remain uncertain; semantic conflict detection and
+resolution are not implemented. Selection can still miss facts.
 
 A repeated call with no new eligible sources returns `status: noop` without a
 model call or version change. A long history requires repeated explicit calls
@@ -254,7 +252,8 @@ unchanged. The demo includes chat bubbles, player selection (`karan`, `rajan`,
 or custom), an editable NPC ID, Enter/Send controls, a loading indicator, error
 messages, connection/model status, and clear view. Clear view changes only the
 page; it does not call a delete endpoint or clear SQLite history. Selecting a
-pair loads its actual latest 10 saved messages. IDs remain case-sensitive.
+pair loads eligible messages from its latest 10 saved rows, after lifecycle and
+provenance filtering. IDs remain case-sensitive.
 
 The memory inspector is read-only. Its `POST /demo/api/context` endpoint reports
 recent messages with original IDs, keyword excerpts, saved summary metadata and
@@ -272,14 +271,9 @@ authentication suitable for deployment. Keep the server bound to localhost.
 
 ### Windows PowerShell commands
 
-Open the checkout in VS Code:
-
-```powershell
-code "C:\Users\Owner\Capstone-Workspace\npc-memory-capstone"
-```
-
 In one terminal, check Ollama. If it is already running, leave that service alone.
-If the check fails, run `ollama serve` in that terminal. No download is needed:
+If the check fails, run `ollama serve` in that terminal. This assumes `qwen3:8b`
+is installed; use the root setup guide if it is missing.
 
 ```powershell
 try {
@@ -289,39 +283,41 @@ try {
 }
 ```
 
-In a second terminal, launch the demo:
+In a second terminal, from the repository root, launch the demo:
 
 ```powershell
-Set-Location "C:\Users\Owner\Capstone-Workspace\npc-memory-capstone\backend"
+Set-Location .\backend
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_demo.ps1
 ```
 
 The launcher opts into demo routes and summary context, starts Uvicorn with
 `--host 127.0.0.1 --port 8001 --no-proxy-headers`, and restores its environment
-settings when it exits. It creates/reuses only this disposable database:
+settings when it exits. By default it creates/reuses a separate database beside
+the checkout:
 
 ```text
-C:\Users\Owner\Capstone-Workspace\npc-memory-browser-demo\demo.sqlite3
+<workspace>\npc-memory-browser-demo\demo.sqlite3
 ```
 
 It never copies, resets, migrates, or deletes the original DB. Output goes to the
-terminal, not the four existing log files. To use another disposable path or
+terminal. To use another disposable path or
 port, pass `-DatabasePath "C:\path\to\disposable.sqlite3" -Port 8002`.
 
-In a third terminal, open Chrome:
+In a third terminal, open the demo in your default browser:
 
 ```powershell
-Start-Process -FilePath "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "http://127.0.0.1:8001/demo"
+Start-Process "http://127.0.0.1:8001/demo"
 ```
 
 Select Karan and Arthur. Send your weapon, sister-name, and tea statements, then
 at least six additional unrelated exchanges after the last fact. Confirm in the
 inspector that the original messages have left the recent 10-message window.
-Generate summaries explicitly in the third terminal:
+Generate summaries explicitly in the third terminal, from the repository root:
 
 ```powershell
-Set-Location "C:\Users\Owner\Capstone-Workspace\npc-memory-capstone\backend"
-.\.venv\Scripts\python.exe -B .\summarizer.py --db "C:\Users\Owner\Capstone-Workspace\npc-memory-browser-demo\demo.sqlite3" --player-id karan --npc-id Arthur
+Set-Location .\backend
+$demoDb = Join-Path (Split-Path (Get-Location).Path -Parent) '..\npc-memory-browser-demo\demo.sqlite3'
+.\.venv\Scripts\python.exe -B .\summarizer.py --db $demoDb --player-id karan --npc-id Arthur
 ```
 
 Repeat that command until `status` is `noop`. Refresh the inspector and ask about
@@ -330,7 +326,7 @@ those facts. Switch to Rajan to test isolation. To test persistence, press
 reopen the same URL. The disposable DB and saved summaries survive the restart.
 Stop the backend with Ctrl+C when finished. Stop Ollama with Ctrl+C only if you
 started a separate `ollama serve` terminal for this test; do not stop an existing
-Ollama service. Closing Chrome does not stop the backend or delete history.
+Ollama service. Closing the browser does not stop the backend or delete history.
 
 ### Phase 2 review fixes used by the demo
 
@@ -343,8 +339,8 @@ the atomic exchange save. An exact first-person copy of actual user evidence is
 attributed as `You previously said: “...”`; it is not blindly rewritten into a
 different sentence. A narrow recognizer for complete `My ... is/are ...`
 statements quotes differing values for the same queried topic and requests
-clarification. Values come only from user evidence; there are no hardcoded test
-answers. Explicit correction markers are respected in source order. Assistant
+clarification. Values come from user evidence. Explicit correction markers are
+respected in source order. Assistant
 messages never become evidence for either guard.
 
 These guards do not perform semantic conflict detection. Complex statements,
@@ -369,7 +365,8 @@ weapon claims. These are open model-behavior issues for review. Complete quoted
 source text prevents the summary writer from inventing replacement fact text,
 but does not guarantee correct classification, complete selection, pronoun use,
 or faithful conflict handling in a generated reply. Finite capacity can block
-incremental updates; no compaction, silent eviction, or forgetting is performed.
+incremental updates; summaries do not compact or silently evict entries.
+The later lifecycle implementation supports explicit suppression without deletion.
 
 ## Personal-fact retention and speaker attribution
 
@@ -416,7 +413,7 @@ Live Qwen3 testing still produced an uncertainty reply for a specific location
 question despite a supporting embedded assertion in summary context. The
 source-based overview guard does not repair every specific-fact answer.
 
-### Existing invalid entries: audit first, repair only after approval
+### Read-only audit of existing summary entries
 
 On read, saved entries still undergo source/role/hash validation. Eligibility
 is evaluated separately when building **personal summary context**. An old
@@ -424,37 +421,22 @@ ineligible entry remains physically stored, with its original source and
 metadata, but is excluded from that context. The browser inspector shows both
 the raw saved entries and a **Retention review** containing
 `eligible_for_personal_context` and the reason. This filtering does not delete,
-reclassify, migrate, or rewrite persisted rows. Restart the backend to load the
-new code; ordinary chat still does not generate summaries.
+reclassify, migrate, or rewrite persisted rows. Ordinary chat does not generate summaries.
 
-The new audit CLI is strictly read-only and has no `apply`, repair, or delete
+The audit CLI is read-only and has no `apply`, repair, or delete
 mode. It uses SQLite `mode=ro` plus `query_only` and does not create missing DBs:
 
 ```powershell
-Set-Location "C:\Users\Owner\Capstone-Workspace\npc-memory-capstone\backend"
-.\.venv\Scripts\python.exe -B .\summary_audit.py --db "C:\Users\Owner\Capstone-Workspace\npc-memory-browser-demo\demo.sqlite3" --player-id karan --npc-id Arthur
+# From backend; $demoDb is the path used by the demo above.
+.\.venv\Scripts\python.exe -B .\summary_audit.py --db $demoDb --player-id karan --npc-id Arthur
 ```
 
-The observed blacksmith row is source **17**, pair `karan` / `Arthur`, summary
-version **1**, coverage watermark **17**. Its original conversation message and
-stored summary row have not been changed. Re-running ordinary summarization
-will not repair this already-covered row.
-
-Proposed physical repair, **not performed or exposed as an API**:
-
-1. Stop demo writes and create a timestamped SQLite backup plus a JSON export
-   of the target row and summary metadata.
-2. Review that backup/export and obtain approval for this exact row.
-3. In one short transaction, verify the expected pair, source ID, source hash,
-   stored question text/category, and current summary version. Remove only the
-   erroneous derived summary entry, increment that pair's version, and update
-   its update timestamp. Preserve the coverage watermark, all `messages` rows,
-   every other summary entry, and every other player's data. Abort on mismatch.
-4. Audit again and compare all unaffected rows. Retain the backup for rollback.
-
-This would be correction of a misclassified derived entry, not a forgetting
-policy. No physical repair has been run. Old ineligible entries remain stored
-and auditable, but do not consume active personal-summary capacity.
+The November 2 local review recorded a misclassified blacksmith-question entry:
+source **17**, pair `karan` / `Arthur`, summary version **1**, watermark **17**.
+The original review reports are preserved outside Git. No physical repair was
+performed, and no repair operation is implemented. Re-running summarization does
+not replay already-covered rows. Ineligible entries remain stored and auditable,
+but do not consume active personal-summary capacity.
 
 The endpoints and JSON formats remain unchanged:
 
@@ -557,7 +539,7 @@ Initialization enrolls the selected pair's existing user messages in source-ID
 order and recognizes supported explicit corrections. Once the schema is enabled,
 future successful exchanges in that disposable database register their own
 pair's user source and correction metadata atomically with both chat messages.
-All mutations use short `BEGIN IMMEDIATE` transactions. Invalid operations roll
+CLI mutations use short `BEGIN IMMEDIATE` transactions. Invalid operations roll
 back together; repeats do not append duplicate action events. Source IDs must
 belong to the exact pair and have user role; hashes and correction-target scope
 are revalidated on reads. No transaction remains open during model generation.
@@ -571,7 +553,7 @@ duplicate user statements are also withheld while any copy is manually
 suppressed. Supersession instead applies to original source IDs, allowing a
 later explicit return to an earlier preference without reviving the old record.
 
-Stored assistant replies can repeat a fact long after its original source.
+Legacy assistant replies without provenance can repeat a fact long after its original source.
 Replies **before the earliest hidden source or its suppressed duplicate remain
 available**: those turns could not have consumed that later source. Replies at
 or after that cutoff are withheld because historical replies lack complete
@@ -749,10 +731,10 @@ supersession, negative corrections treated as replacement values, equivalent
 values misclassified as conflicts, and archived summaries consuming active
 capacity. The restore-capacity check includes audit rollback.
 
-`memory_prompt.py` now constructs a 291-word evidence-first prompt instead of
-the earlier 633-word summary-enabled prompt. It first directs the model to use
-player statements as evidence, scopes historical-question attribution to actual
-reports of prior questions, and applies the uncertainty fallback only after
+That Phase 3 review replaced a 633-word summary-enabled prompt with a 291-word
+evidence-first prompt. It directed the model to use player statements as evidence,
+scoped historical-question attribution to actual reports of prior questions,
+and applied the uncertainty fallback only after
 checking supplied evidence. Source excerpts remain quoted user data; instructions
 inside them remain untrusted. On three frozen prior failure contexts with the
 same model/options, the shorter prompt removed contradictory abstention in two
@@ -770,9 +752,9 @@ not silently reclassified after a grammar update. Invalid old correction links
 raise a validation error and require review. Original archives, existing demo
 data, and earlier evaluation reports are never repaired by these tests.
 
-System Python remains 3.12.10, system Git remains 2.56.0.windows.2, and pip remains
-25.0.1. Patched interpreter/TLS/SQLite and Git maintenance, and installer security
-updates, remain a separately approved task. No interpreter, Git, VS Code, Ollama
+At that review, Python was 3.12.10, Git was 2.56.0.windows.2, and pip was
+25.0.1. Interpreter/TLS/SQLite, Git and installer security maintenance remained
+outside that patch set. No interpreter, Git, VS Code, Ollama
 runtime, or Qwen3 weights were replaced. The Starlette TestClient HTTPX-to-HTTPX2
 deprecation warning remains; migrating that test dependency is outside this patch
 set. The prior home-location recall limitation has not been declared fixed.
@@ -887,7 +869,7 @@ direct and indirect exposure, conservative legacy handling, unrelated dialogue,
 rollback, concurrent writes, snapshot interleaving, restart persistence,
 read-only inspection, protected targets, API compatibility and corrupted metadata.
 The November 21 validation passed **188 tests** (154 existing plus 34 new). Syntax and
-whitespace checks also pass. Starlette's existing TestClient HTTPX deprecation
+whitespace checks also passed. Starlette's existing TestClient HTTPX deprecation
 warning remains; dependencies were not changed in this feature.
 
 That earlier local Qwen3 validation used one fresh disposable database, three backend

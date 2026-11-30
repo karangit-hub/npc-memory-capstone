@@ -1,6 +1,6 @@
 # LLM-Powered NPCs with Persistent Memory
 
-A capstone prototype in which Arthur, a medieval village guard, remembers player-provided facts across conversations and backend restarts. Python and FastAPI serve a local chat API and a buildless browser interface. Ollama runs `qwen3:8b` locally; SQLite stores conversations and explicitly generated memory summaries. No API key or hosted model service is required.
+A capstone prototype for NPC conversations with persistent player-provided facts. Python and FastAPI serve a local chat API and a buildless browser interface. Ollama runs `qwen3:8b` locally; SQLite stores conversations and explicitly generated memory summaries. No API key or hosted model service is required.
 
 For Rajan's Unity integration and Aftab's evaluation, start with the concise
 [backend handoff](backend/HANDOFF.md). It includes a fresh database setup with
@@ -8,6 +8,8 @@ summary context, controlled forgetting, corrections and assistant provenance,
 the exact API contract, and restart commands. See [release validation](backend/VALIDATION.md)
 for the November 30, 2026 checks. The implementation uses selected mechanisms
 inspired by MemoryRepository; it does not reproduce the full research system.
+The [repository quality audit](QUALITY_AUDIT.md) records final cleanup and Unity
+issues requiring team review before a standalone game build.
 
 
 ## Architecture and implementation status
@@ -130,11 +132,12 @@ Tests use temporary SQLite databases and mocked Ollama responses. They cover per
 - Qwen3 sometimes abstains even when a supporting home-location fact is in summary context. This remains unresolved. Source-based overview safeguards do not repair every specific-fact answer.
 - Keyword retrieval misses synonyms and some paraphrases. Personal-fact eligibility uses conservative English grammar rules, with false negatives and possible misinterpretations of complex language.
 - Speaker/conflict safeguards cover bounded overviews, exact copied user statements, and simple conflicting claims. Complex paraphrases, conflicts, hallucination, and prompt injection remain model-behavior limitations.
+- The backend currently gives every NPC a village-guard persona. Unity character roles do not customize the model prompt.
 - Active summaries contain at most 16 complete personal source messages, 600 characters each, and 4,000 serialized context characters. Inactive entries remain archived and do not consume active capacity. Restoration checks both active limits atomically and never evicts data. Ignored sources are not automatically replayed. No background expiry runs.
 - Local demo routes are development tools, not production authentication. Player IDs scope data but are not authenticated identities. Keep the server on `127.0.0.1`; this is not a public multiplayer service.
 - Databases, logs, environments, secrets, and local reports are excluded from Git. Existing invalid summary rows are filtered and auditable; they are not physically repaired or deleted automatically.
 
-See the backend guide for full algorithms, configuration, schema, test coverage, safe audit commands, and the approval-based proposal for correcting a previously misclassified derived summary entry.
+See the backend guide for algorithms, configuration, schema, test coverage and read-only summary audit commands. Previously misclassified summary entries remain stored and are filtered from personal summary context.
 
 ## Unity game environment and FastAPI integration
 
@@ -157,13 +160,18 @@ NPCs wander locally and pause between walks. The NPC being spoken to stops while
 
 ### Start from GitHub and open the Unity project
 
-The repository includes a complete Unity project at `unity/NPCMemoryVillage` and a matching `unity/NPCMemoryVillage-UnityProject.zip` archive. It was created with **Unity 6000.3.27f2**. Install that editor version when possible, extract the archive if needed, then in Unity Hub choose **Add/Open project** and select the `NPCMemoryVillage` folder. Do not select the `Assets` folder itself.
+The repository includes a Unity project at `unity/NPCMemoryVillage` and a `unity/NPCMemoryVillage-UnityProject.zip` archive. It was created with **Unity 6000.3.27f2**. Install that editor version when possible, extract the archive if needed, then in Unity Hub choose **Add/Open project** and select the `NPCMemoryVillage` folder. Do not select the `Assets` folder itself. The archive was excluded from the source audit; its contents were not compared with the project directory.
 
 The project already includes `Assets`, `Packages`, `ProjectSettings`, the generated `Assets/Scenes/Village.unity` scene, and a configured `Assets/Config/BackendConfig.asset`. No Unity project creation, Assets-folder merge, or manual BackendConfig assignment is required for the supplied project. See Unity's [create-a-project guide](https://docs.unity3d.com/Manual/create-first-project.html) if you are importing the Assets package into a different project.
 
 Wait for Unity to import and compile. The controller scripts use the legacy Input Manager API. In **Edit → Project Settings → Player → Active Input Handling**, select **Both** or **Input Manager (Old)**, then restart Unity if it requests it. See Unity's [input handling guide](https://docs.unity3d.com/Manual/UIE-Runtime-Event-System.html).
 
 Open `Assets/Scenes/Village.unity` and press **Play**. If you are importing only the Assets package into a newly created **3D (URP)** project, preserve all `.meta` files, then choose **NPC Memory → Build Demo Village** only when you need to regenerate the scene and materials.
+
+Before making a standalone build, Rajan should update the scene list in Unity's
+Build Profiles. The checked-in `EditorBuildSettings.asset` still references the
+missing `Assets/Scenes/SampleScene.unity`; it needs to select `Village.unity`.
+The audit leaves teammate-owned Unity files unchanged.
 
 ### Connect the scene to FastAPI
 

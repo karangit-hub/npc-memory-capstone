@@ -39,7 +39,7 @@ function bubble(role, content, label) {
 function clearView() {
   log.replaceChildren();
   const notice = document.createElement("div"); notice.id = "empty-state"; notice.className = "empty-state";
-  const title = document.createElement("h3"); title.textContent = "A fresh view. The memories stay.";
+  const title = document.createElement("h3"); title.textContent = "Conversation view cleared";
   const text = document.createElement("p"); text.textContent = "No saved history was deleted. Your next messages will appear here.";
   notice.append(title, text); log.append(notice); error();
 }

@@ -86,8 +86,11 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/chat' -Method Post -ContentType 'a
 
 On the same computer, Unity's `BackendConfig` uses `baseUrl=http://127.0.0.1:8001`,
 `chatPath=/chat`, fields `player_id`, `npc_id`, `message`, and `replyField=reply`.
-These match the existing client. Keep requests sequential for a conversation;
-generation can be slow on a cold model. The existing Unity timeout is 120 seconds.
+These match the existing client. Send one request at a time and wait for its
+reply before switching NPCs: the current Unity dialogue panel does not guard
+against overlapping requests or stale callbacks. See the
+[repository audit](../QUALITY_AUDIT.md) for Rajan's follow-up items.
+Generation can be slow on a cold model. The existing Unity timeout is 120 seconds.
 Unity Editor gameplay was not rerun during this backend release validation.
 
 IDs are exact, case-sensitive memory keys, not authentication. `karan` and `Karan`

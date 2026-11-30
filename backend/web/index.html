@@ -16,8 +16,8 @@
   <main class="layout">
     <aside class="sidebar">
       <p class="eyebrow">YOUR CONVERSATION</p>
-      <h1>A familiar face.<br>A lasting memory.</h1>
-      <p class="intro">Talk to the village guard. See what he remembers, and where that memory came from.</p>
+      <h1>NPC memory demo</h1>
+      <p class="intro">Chat with an NPC and inspect the conversation data available for the next reply.</p>
       <section class="identity card" aria-labelledby="identity-title">
         <h2 id="identity-title">Who’s speaking?</h2>
         <label for="player-choice">Player</label>
@@ -27,7 +27,7 @@
         <p class="small">IDs are exact and case-sensitive. Each player and NPC pair has its own saved history.</p>
       </section>
       <section class="guide" aria-labelledby="guide-title">
-        <h2 id="guide-title">Try a memory journey</h2>
+        <h2 id="guide-title">Test persistent memory</h2>
         <ol><li>Share a preference or a family detail.</li><li>Have six unrelated exchanges.</li><li>Generate a summary in PowerShell.</li><li>Ask again, or switch players.</li></ol>
         <p>Summaries are developer-controlled. Sending a message never generates one automatically.</p>
       </section>
@@ -37,7 +37,7 @@
       <section class="chat card" aria-labelledby="chat-title">
         <div class="chat-header"><div><p class="eyebrow">VILLAGE GUARD</p><h2 id="chat-title">Arthur</h2><p id="pair-label" class="small">Player: karan · NPC: Arthur</p></div><button id="clear-view" class="quiet" type="button">Clear view</button></div>
         <div id="chat-log" class="chat-log" role="log" aria-label="Conversation" aria-live="polite">
-          <div id="empty-state" class="empty-state"><span class="empty-mark" aria-hidden="true">A</span><h3>Your next conversation starts here.</h3><p>Send a message to Arthur. Only saved messages returned by the backend appear in this conversation.</p></div>
+          <div id="empty-state" class="empty-state"><span class="empty-mark" aria-hidden="true">A</span><h3>Start a conversation</h3><p>Send a message to Arthur. Successful exchanges are saved by the backend.</p></div>
         </div>
         <p id="thinking" class="thinking" role="status" hidden><span class="dots" aria-hidden="true">•••</span> Arthur is thinking…</p>
         <div id="error" class="error" role="alert" hidden></div>
@@ -49,7 +49,7 @@
         </form>
       </section>
       <details class="developer card" id="developer-panel">
-        <summary><span><span class="eyebrow">LOOK UNDER THE HOOD</span><strong>Memory inspector</strong></span><span class="summary-tag" id="summary-flag">Checking configuration…</span></summary>
+        <summary><span><span class="eyebrow">DEVELOPER TOOLS</span><strong>Memory inspector</strong></span><span class="summary-tag" id="summary-flag">Checking configuration…</span></summary>
         <div class="inspector-body">
           <p class="small">Read-only preview for the <strong>next request</strong>, using your current draft. This is not a trace of an earlier model call. All entries below come from the backend.</p>
           <button id="refresh-memory" class="quiet" type="button">Refresh memory preview</button>

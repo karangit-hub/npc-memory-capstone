@@ -1,4 +1,4 @@
-"""Basic persistent chat history, scoped to each player/NPC pair."""
+"""Pair-scoped conversation storage, memory retrieval and context capture."""
 
 import re
 import sqlite3
@@ -81,7 +81,7 @@ def get_recent_messages(
     limit: int = RECENT_MESSAGE_LIMIT,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> list[dict[str, str]]:
-    """Return the newest `limit` messages in oldest-to-newest order."""
+    """Filter the newest `limit` messages, then return them chronologically."""
     if limit < 0:
         raise ValueError("limit must be non-negative")
 
@@ -119,7 +119,7 @@ def get_chat_context(
     query: str,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> tuple[list[dict[str, str]], list[dict[str, str | int]]]:
-    """Phase 1 interface: read recent and keyword context from one snapshot."""
+    """Read recent and keyword context from one snapshot."""
     history, memories, _summary = get_chat_context_with_summary(
         player_id, npc_id, query, db_path, include_summary=False
     )

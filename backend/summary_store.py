@@ -84,7 +84,7 @@ def _hash(text):
 
 
 def _read_summary(connection, player_id, npc_id):
-    # Old Phase 1 databases remain readable without running a migration.
+    # Databases without summary tables remain readable without migration.
     if connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_summary_state'"
     ).fetchone() is None:

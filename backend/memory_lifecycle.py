@@ -229,10 +229,10 @@ def source_is_active(source_id, content, visibility):
 
 
 def assistant_is_active(message_id, visibility):
-    """Earlier replies cannot have consumed a later hidden source.
+    """Apply the conservative cutoff to replies without recorded provenance.
 
-    Later replies have incomplete provenance, so retain conservative withholding.
-    Duplicate-source IDs are already included in the visibility cutoff.
+    Earlier replies cannot have consumed a later hidden source. Duplicate-source
+    IDs are already included in the visibility cutoff.
     """
     return not visibility[0] or message_id < min(visibility[0])
 

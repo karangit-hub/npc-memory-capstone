@@ -32,7 +32,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="NPC Persistent Memory API", lifespan=lifespan)
 
-# Our locally installed AI model
 MODEL = "qwen3:8b"
 DATABASE_PATH = Path(os.getenv("NPC_DATABASE_PATH", str(DEFAULT_DB_PATH))).expanduser().resolve()
 SUMMARY_CONTEXT_ENABLED = os.getenv("NPC_SUMMARY_CONTEXT", "0") == "1"
@@ -50,7 +49,6 @@ async def invalid_memory(request, error):
     from fastapi.responses import JSONResponse
     return JSONResponse(status_code=503, content={"detail": str(error)})
 
-# Connect to the local Ollama server
 llm = AsyncClient(
     host="http://127.0.0.1:11434",
     timeout=120.0
