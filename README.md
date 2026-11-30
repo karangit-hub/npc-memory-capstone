@@ -8,8 +8,6 @@ summary context, controlled forgetting, corrections and assistant provenance,
 the exact API contract, and restart commands. See [release validation](backend/VALIDATION.md)
 for the November 30, 2026 checks. The implementation uses selected mechanisms
 inspired by MemoryRepository; it does not reproduce the full research system.
-The [repository quality audit](QUALITY_AUDIT.md) records final cleanup and Unity
-issues requiring team review before a standalone game build.
 
 
 ## Architecture and implementation status
