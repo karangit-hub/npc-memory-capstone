@@ -2,6 +2,13 @@
 
 A capstone prototype in which Arthur, a medieval village guard, remembers player-provided facts across conversations and backend restarts. Python and FastAPI serve a local chat API and a buildless browser interface. Ollama runs `qwen3:8b` locally; SQLite stores conversations and explicitly generated memory summaries. No API key or hosted model service is required.
 
+For Rajan's Unity integration and Aftab's evaluation, start with the concise
+[backend handoff](backend/HANDOFF.md). It includes a fresh database setup with
+summary context, controlled forgetting, corrections and assistant provenance,
+the exact API contract, and restart commands. See [release validation](backend/VALIDATION.md)
+for the November 30, 2026 checks. The implementation uses selected mechanisms
+inspired by MemoryRepository; it does not reproduce the full research system.
+
 
 ## Architecture and implementation status
 
@@ -13,12 +20,14 @@ For each chat request, the backend reads the exact player/NPC pair's latest 10 m
 | backend/main.py | FastAPI /, /health, /chat; unchanged chat JSON format |
 | backend/memory_store.py | Persistent history, isolation, historical keyword retrieval, consistent context reads |
 | backend/summary_store.py, summarizer.py | Versioned, source-validated extractive summaries; explicit developer CLI |
+| backend/memory_lifecycle.py | Opt-in suppression, restoration, protection and explicit correction links; no deletion |
+| backend/assistant_provenance.py | Opt-in available-context records and filtering through assistant ancestors; no truth verification |
 | backend/retention_policy.py, reply_safety.py | Personal-fact eligibility, bounded attributed overviews, narrow conflict safeguards |
 | backend/demo.py, web/, run_demo.ps1 | Opt-in localhost browser demo and read-only memory inspector |
 | backend/summary_audit.py | Read-only eligibility audit; no repair/delete mode |
 | backend/tests/ | Automated tests with disposable databases and mocked model responses |
 
-Historical retrieval, explicit summaries, and the browser prototype are implemented. The Unity village client has been added and run successfully; Unity has communicated with the documented FastAPI `/chat` endpoint and displayed an NPC response. Persistent memory remains the responsibility of the backend. Aftab's separate evaluation work remains outstanding. Phase 3 adds opt-in, non-destructive memory suppression, protection, restoration, and explicit-correction links; see the [backend lifecycle guide](backend/README.md#phase-3-controlled-forgetting-without-deletion). Semantic/vector retrieval is not implemented. This backend phase does not change or revalidate Unity or evaluation work.
+Historical retrieval, explicit summaries, controlled forgetting, explicit corrections, assistant provenance, and the browser prototype are implemented. Summary context is enabled by configuration; lifecycle and provenance require explicit schema initialization on a disposable database. Ordinary startup preserves legacy behavior. The Unity village client previously completed a local `/chat` round trip; this backend release does not rerun Unity Editor or change Unity/evaluation code. Persistent memory remains the backend's responsibility. Aftab's independent evaluation remains outstanding. See the [backend lifecycle guide](backend/README.md#phase-3-controlled-forgetting-without-deletion) for details. Semantic/vector retrieval is not implemented.
 
 
 ## Software requirements

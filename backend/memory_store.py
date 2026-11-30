@@ -6,7 +6,8 @@ from contextlib import closing
 from heapq import nlargest
 from pathlib import Path
 
-from memory_lifecycle import active_visibility, assistant_is_active, lifecycle_snapshot, record_user_statement, source_is_active
+from memory_lifecycle import active_visibility, lifecycle_snapshot, record_user_statement, source_is_active
+from assistant_provenance import assistant_available, capture_context, inspect_snapshot, save_provenance
 
 
 DEFAULT_DB_PATH = Path(__file__).resolve().with_name("conversation_memory.sqlite3")
@@ -61,13 +62,17 @@ def save_conversation(
     user_message: str,
     npc_reply: str,
     db_path: str | Path = DEFAULT_DB_PATH,
+    *,
+    context_provenance: dict | None = None,
 ) -> None:
     """Commit both sides of a successful exchange together, or neither."""
     with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys=ON")
         statement = "INSERT INTO messages (player_id, npc_id, role, content) VALUES (?, ?, ?, ?)"
         user_id = connection.execute(statement, (player_id, npc_id, "user", user_message)).lastrowid
-        connection.execute(statement, (player_id, npc_id, "assistant", npc_reply))
+        assistant_id = connection.execute(statement, (player_id, npc_id, "assistant", npc_reply)).lastrowid
         record_user_statement(connection, player_id, npc_id, user_id, user_message)
+        save_provenance(connection, player_id, npc_id, user_id, assistant_id, context_provenance)
 
 
 def get_recent_messages(
@@ -88,6 +93,11 @@ def get_recent_messages(
 def _get_recent_messages(
     connection: sqlite3.Connection, player_id: str, npc_id: str, limit: int
 ) -> list[dict[str, str]]:
+    return [{"role": role, "content": content} for _, role, content in
+            _recent_rows(connection, player_id, npc_id, limit)]
+
+
+def _recent_rows(connection, player_id, npc_id, limit):
     rows = connection.execute(
         """
         SELECT id, role, content FROM messages
@@ -97,9 +107,9 @@ def _get_recent_messages(
         (player_id, npc_id, limit),
     ).fetchall()
 
-    visibility = active_visibility(connection, player_id, npc_id)
-    return [{"role": role, "content": content} for source_id, role, content in reversed(rows)
-            if (role == "assistant" and assistant_is_active(source_id, visibility))
+    visibility, memo = active_visibility(connection, player_id, npc_id), {}
+    return [(source_id, role, content) for source_id, role, content in reversed(rows)
+            if (role == "assistant" and assistant_available(connection, player_id, npc_id, source_id, visibility, memo))
             or (role == "user" and source_is_active(source_id, content, visibility))]
 
 
@@ -151,6 +161,23 @@ def _chat_context_snapshot(connection, player_id, npc_id, query, include_summary
     return history, memories, summary
 
 
+def get_generation_context(player_id, npc_id, query, db_path=DEFAULT_DB_PATH, *, include_summary=True):
+    """Capture generation inputs and their IDs in one short read transaction.
+
+    The legacy two- and three-value context interfaces remain unchanged. No
+    transaction stays open during model generation; publication validates hashes.
+    """
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
+        history, memories, summary = _chat_context_snapshot(connection, player_id, npc_id, query, include_summary)
+        rows = _recent_rows(connection, player_id, npc_id, RECENT_MESSAGE_LIMIT)
+        if history != [{"role": role, "content": content} for _, role, content in rows]:
+            from assistant_provenance import ProvenanceError
+            raise ProvenanceError("Captured history differs from supplied history")
+        capture = capture_context(connection, player_id, npc_id, query, rows, memories, summary)
+        return history, memories, summary, capture
+
+
 def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
     """Read-only developer preview; all data belongs to one SQLite snapshot."""
     from summary_store import _read_summary, review_summary_retention
@@ -166,6 +193,7 @@ def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
         ).fetchall()
         saved = _read_summary(connection, player_id, npc_id)
         lifecycle = lifecycle_snapshot(connection, player_id, npc_id)
+        provenance = inspect_snapshot(connection, player_id, npc_id, [r[0] for r in reversed(rows) if r[1] == "assistant"])
     return {
         "player_id": player_id, "npc_id": npc_id, "query": query,
         "recent_messages": [dict(zip(("message_id", "role", "content"), row)) for row in reversed(rows)],
@@ -174,6 +202,7 @@ def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
         "summary_retention_review": review_summary_retention(saved),
         "active_recent_messages": _history,
         "memory_lifecycle": lifecycle,
+        "assistant_context_provenance": provenance,
         "context_kind": "preview_for_next_request",
     }
 

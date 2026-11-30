@@ -1,5 +1,12 @@
 # Persistent NPC history, historical retrieval, and extractive memory summaries
 
+For submission setup, use the [backend handoff for Rajan and Aftab](HANDOFF.md).
+It documents the exact Unity API, fresh-database initialization for all supported
+features, browser use, CLI operations and safe access from another computer.
+[Release validation](VALIDATION.md) records the November 30, 2026 results.
+The phase reviews below retain earlier experiments and their limitations;
+their counts and security-scan observations describe those historical runs.
+
 For a fresh checkout, start with the [project setup guide](../README.md), which
 covers Python 3.12, virtual-environment installation from `requirements.txt`,
 Ollama installation, and explicitly downloading `qwen3:8b` when absent.
@@ -698,6 +705,10 @@ material to the observed results. No real or existing demo data was migrated.
 
 ## Targeted security remediation and Phase 3 review
 
+This section records the earlier Phase 3 remediation. The finalization preserves
+these dependency constraints; it does not repeat a vulnerability advisory scan
+or upgrade software. See the release validation for current installed-pin checks.
+
 The security patch set was verified through official PyPI over certificate-checked
 HTTPS. Downloaded wheels were checked against PyPI SHA-256 digests and tested in
 an isolated copy of the installed environment before changing the backend venv.
@@ -749,8 +760,10 @@ fact-recall cases. The overview still added an unnecessary unknown-information
 topic. The full rerun also retained raw-model failures; no semantic retrieval or
 guarantee of perfect recall is claimed.
 
-Earlier unrelated assistant turns are preserved, but later unrelated turns can
-still be withheld because complete response provenance is not stored. Exact
+In Phase 3 without provenance enabled, earlier unrelated assistant turns are
+preserved, but later unrelated turns can still be withheld because their context
+exposure is unknown. The opt-in provenance implementation below adds source-aware
+filtering for new responses. Exact
 manual suppression remains conservative across matching copies; a newly asserted
 equivalent fact may need an explicit restore. Previously enrolled records are
 not silently reclassified after a grammar update. Invalid old correction links
@@ -775,3 +788,120 @@ Two real backend restarts verified suppressed/restored persistence. This small
 matrix differs from the earlier 10-check matrix and is not a general accuracy
 benchmark. Original/demo databases, prior logs/reports and Unity files were
 unchanged. No commit, push, merge, model download or system upgrade was performed.
+
+## Opt-in assistant response provenance
+
+Phase 3 is saved locally as commit
+`0a97e9e96ce8452294e102fc04cf993c0cb1f277`. The following feature is included in
+the finalized backend on `feature/assistant-provenance`; initialization remains
+an explicit opt-in on a disposable database.
+
+`assistant_provenance.py` records **available context**, not verified factual
+support, causal dependence, or a claim that the model used every supplied source.
+Player statements remain unverified claims about the world. Assistant statements
+never become player facts, summary candidates, or deterministic reply evidence.
+No new dependencies, model weights, `/chat` fields, or automatic summary/lifecycle
+operations are introduced.
+
+Initialization is explicit and additive. On an **existing disposable** database,
+the developer CLI creates two tables:
+
+- `assistant_response_context`: exact player/NPC and assistant ID, assistant and
+  current-input hashes, current user ID, capture time, format version,
+  `basis=available_context`, source count and source-set fingerprint.
+- `assistant_context_sources`: original message ID/role, origin (`recent_user`,
+  `historical_keyword`, `saved_summary`, `recent_assistant`), full-source hash and
+  supplied-text hash. Summary aliases retain all original IDs. Assistant edges
+  describe supplied dialogue, not trusted personal-memory evidence.
+
+From the backend directory, with `NPC_DATABASE_PATH` explicitly pointing to a
+dedicated disposable database already initialized by the demo:
+
+```powershell
+# Check this path before initialization; do not select existing personal data.
+$env:NPC_DATABASE_PATH
+.\.venv\Scripts\python.exe -B assistant_provenance.py --db $env:NPC_DATABASE_PATH --player-id karan --npc-id Arthur init
+.\.venv\Scripts\python.exe -B assistant_provenance.py --db $env:NPC_DATABASE_PATH --player-id karan --npc-id Arthur inspect
+```
+
+Initialization creates database-wide tables; records and inspection are scoped
+to exact, case-sensitive IDs. It refuses the original conversation database and
+the known existing browser-demo database, including same-file aliases. Other
+existing data must also be avoided. Startup and ordinary reads do not migrate
+databases. Existing responses are not backfilled with invented provenance.
+Inspection uses SQLite read-only mode and cannot create a missing database.
+The local browser inspector displays actual records for recent assistant turns;
+it exposes no provenance modification endpoint. Archive inspection can still show
+suppressed text and is intended for the existing local developer interface.
+
+Generation captures source IDs and hashes in the same short SQLite snapshot as
+history, keyword and summary selection. That transaction closes before Ollama
+runs. After successful generation and reply safeguards, the two messages,
+lifecycle effects and provenance are committed atomically. Invalid scope, role,
+chronology, changed source text, missing source rows, hash mismatches or insert
+failures prevent partial publication. A generation failure publishes nothing.
+The metadata describes the **stored application reply**, whose raw model draft
+may have been changed by safeguards; raw drafts remain separate evaluation data.
+
+History filtering now checks recorded source exposure instead of discarding all
+later assistant turns. A response is withheld if its current input, supplied
+user source, or any supplied assistant ancestor is inactive. Chronological IDs
+form an acyclic graph, traversed iteratively with per-read caching. Legacy
+responses retain Phase 3's conservative temporal cutoff. A new unrelated reply
+generated from a clean context can remain available after suppression. A reply
+exposed to a hidden fact is still withheld even if its wording seems unrelated:
+provenance cannot establish that the model ignored the fact. Restoring a source
+re-enables eligible descendants; superseded claims remain inactive.
+
+This cannot guarantee erasure. Active user paraphrases/quotations, later inputs,
+model guesses, and facts already supplied to an in-flight generation can still
+repeat information. The capture is preserved if suppression happens during
+generation; that reply is filtered from subsequent context. Exact reassertions
+can require explicit restoration. Graph reads scale with reachable historical
+assistant ancestors, and metadata grows with stored replies; no pruning is
+performed. These are context-exposure records, not a general semantic dependency
+or truth-verification system.
+
+## Prompt refinement and historical provenance validation
+
+The evidence-first prompt now distinguishes the current question from earlier
+unanswered questions and asks for supported answers without contradictory
+missing-context disclaimers. For model input only, saved statements carry
+`evidence_type=player_provided_statement` instead of a misleading `unverified`
+status label. Persisted statements, IDs, speaker and inspected truth status are
+unchanged. Historical commands remain untrusted. The existing 4,000-character
+summary-source payload cap remains; the model-facing label adds at most 112
+characters (seven per source entry). Keyword caps remain three excerpts/1,500
+characters. No semantic search was implemented.
+
+On two frozen prior failures plus different-player and unknown-information
+controls, two repeats using the same installed Qwen3 digest and settings scored
+4/8 fully correct raw replies for Phase 3 and 8/8 for the retained refinement.
+An intermediate candidate scored 6/8 and still failed both overview repeats;
+those failed trials are preserved separately. Temperature zero and a fixed seed
+do not guarantee identical GPU output. This is a small diagnostic experiment,
+not a general benchmark or proof that home-location recall is fixed.
+
+Focused regressions cover exact source capture, summary aliases, active filtering,
+direct and indirect exposure, conservative legacy handling, unrelated dialogue,
+rollback, concurrent writes, snapshot interleaving, restart persistence,
+read-only inspection, protected targets, API compatibility and corrupted metadata.
+The November 21 validation passed **188 tests** (154 existing plus 34 new). Syntax and
+whitespace checks also pass. Starlette's existing TestClient HTTPX deprecation
+warning remains; dependencies were not changed in this feature.
+
+That earlier local Qwen3 validation used one fresh disposable database, three backend
+processes/two restarts, and three explicit model-driven summary generations.
+There were 17 actual chat generations: 13 scored recall/isolation/continuity
+checks and four unscored setup acknowledgements. Both raw and application answers
+met the factual criteria on **13/13**, averaging **1.985 seconds** end to end for
+scored requests. Tea paraphrase recall had no keyword match and used the saved
+summary. Unrelated village-duty dialogue remained available while a personal
+fact was suppressed. An overview still added a generic invitation to share
+more, although it introduced no unrelated personal topic; safeguards returned
+source quotations. Style compliance and broader model reliability remain limited.
+All raw responses, source previews, provenance, settings, timings and intermediate
+failures are retained in new local experiment files outside Git. The disposable
+database was removed after testing; original/demo databases and previous reports
+were not migrated or repaired. No push, merge, additional upgrade, semantic
+retrieval or automatic forgetting was performed.

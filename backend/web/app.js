@@ -70,6 +70,7 @@ async function preview(loadHistory = false) {
     byId("summary-data").textContent = JSON.stringify(data.summary_context, null, 2);
     byId("lifecycle-data").textContent = data.memory_lifecycle === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.memory_lifecycle, null, 2);
     byId("active-recent-data").textContent = data.active_recent_messages === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.active_recent_messages, null, 2);
+    byId("provenance-data").textContent = data.assistant_context_provenance === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.assistant_context_provenance, null, 2);
     byId("retention-data").textContent = Array.isArray(data.summary_retention_review)
       ? JSON.stringify(data.summary_retention_review, null, 2)
       : "Retention review unavailable. Restart the backend to load the updated code.";
@@ -87,7 +88,7 @@ async function preview(loadHistory = false) {
   } catch (e) {
     if (version !== previewVersion || pairVersion !== identityVersion) return;
     byId("memory-state").textContent = `Memory preview unavailable: ${e.message}`;
-    for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data"]) byId(id).textContent = "Unavailable — refresh to read current data.";
+    for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data", "provenance-data"]) byId(id).textContent = "Unavailable — refresh to read current data.";
   }
 }
 function changeIdentity() {
@@ -96,7 +97,7 @@ function changeIdentity() {
   const pair = identity();
   byId("chat-title").textContent = pair.npc_id || "Choose an NPC";
   byId("pair-label").textContent = `Player: ${pair.player_id || "(required)"} · NPC: ${pair.npc_id || "(required)"}`;
-  for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data"]) byId(id).textContent = "Loading this player's data…";
+  for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data", "provenance-data"]) byId(id).textContent = "Loading this player's data…";
   byId("recent-count").textContent = ""; byId("keyword-count").textContent = "";
   clearView(); input.value = ""; preview(true);
 }
