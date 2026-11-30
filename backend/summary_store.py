@@ -9,6 +9,7 @@ from pathlib import Path
 
 from memory_store import DEFAULT_DB_PATH, RECENT_MESSAGE_LIMIT
 from retention_policy import personal_evidence, retention_decision
+from memory_lifecycle import active_visibility, has_lifecycle, source_is_active
 
 MAX_BATCH_MESSAGES = 20
 MAX_INPUT_CHARS = 12000
@@ -83,7 +84,7 @@ def _hash(text):
 
 
 def _read_summary(connection, player_id, npc_id):
-    # Old Phase 1 databases remain readable without running a migration.
+    # Databases without summary tables remain readable without migration.
     if connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_summary_state'"
     ).fetchone() is None:
@@ -108,7 +109,7 @@ def _read_summary(connection, player_id, npc_id):
         ).fetchone()
         if source is None or _hash(source[0]) != digest or source[0].strip() != statement:
             raise SummaryError(f"Saved summary source {source_id} failed validation")
-    return {
+    result = {
         "player_id": player_id, "npc_id": npc_id,
         **dict(zip(("version", "covered_through_id", "created_at", "updated_at",
                     "model", "format_version"), row)),
@@ -116,6 +117,12 @@ def _read_summary(connection, player_id, npc_id):
                               "source_sha256", "added_version", "created_at"), entry))
                     for entry in entries],
     }
+    if has_lifecycle(connection):
+        visibility = active_visibility(connection, player_id, npc_id)
+        for entry in result["entries"]:
+            entry["available_for_context"] = source_is_active(
+                entry["source_message_id"], entry["statement"], visibility)
+    return result
 
 
 def get_summary(player_id: str, npc_id: str, db_path: str | Path):
@@ -141,6 +148,7 @@ def prepare_summary_batch(player_id: str, npc_id: str, db_path: str | Path):
             (player_id, npc_id, watermark, player_id, npc_id,
              RECENT_MESSAGE_LIMIT, MAX_BATCH_MESSAGES),
         ).fetchall()
+        visibility = active_visibility(connection, player_id, npc_id)
     sources = []
     used = 0
     for message_id, content in rows:
@@ -152,7 +160,9 @@ def prepare_summary_batch(player_id: str, npc_id: str, db_path: str | Path):
         used += len(content)
     return {"player_id": player_id, "npc_id": npc_id,
             "expected_version": summary["version"] if summary else 0,
-            "sources": sources}
+            "sources": sources,
+            "inactive_source_ids": [s["message_id"] for s in sources
+                                    if not source_is_active(s["message_id"], s["content"], visibility)]}
 
 
 def normalized_statement(text):
@@ -161,16 +171,24 @@ def normalized_statement(text):
     return " ".join(text.casefold().split())
 
 
-def summary_context(summary, recent=()):
+def summary_context(summary, recent=(), *, visibility=(frozenset(), frozenset())):
     """Bounded, quoted claims; merge exact duplicates while preserving their IDs."""
     if summary is None:
         return None
     recent_text = [normalized_statement(item["content"]) for item in recent
                    if item["role"] == "user"]
     grouped = {}
+    active_entries = 0
     for entry in summary["entries"]:
+        if not entry.get("available_for_context", True):
+            continue
+        if not source_is_active(entry["source_message_id"], entry["statement"], visibility):
+            continue
         if not personal_evidence(entry["statement"]).eligible:
             continue
+        active_entries += 1
+        if active_entries > MAX_SUMMARY_ENTRIES:
+            raise SummaryError("Summary active capacity reached; no facts were discarded")
         key = normalized_statement(entry["statement"])
         # Exact whole-statement equality only: a quote inside a denial is not
         # redundant evidence and must not erase the older, opposing claim.
@@ -233,6 +251,7 @@ def publish_summary_batch(batch, decisions, model: str, db_path: str | Path):
         if version != batch["expected_version"]:
             raise SummaryConflictError("Summary changed; prepare a fresh batch")
         additions = []
+        visibility = active_visibility(connection, player, npc)
         for source in sources:
             row = connection.execute(
                 "SELECT content FROM messages WHERE id=? AND player_id=? AND npc_id=? AND role='user'",
@@ -240,6 +259,8 @@ def publish_summary_batch(batch, decisions, model: str, db_path: str | Path):
             ).fetchone()
             if row is None or row[0] != source["content"]:
                 raise SummaryConflictError("A source changed; publication cancelled")
+            if not source_is_active(source["message_id"], source["content"], visibility):
+                continue
             decision = retention_decision(source, categories[source["message_id"]])
             category = decision["effective_category"]
             if category == "ignore":
@@ -252,11 +273,9 @@ def publish_summary_batch(batch, decisions, model: str, db_path: str | Path):
                               "source_sha256": _hash(source["content"]),
                               "added_version": version + 1, "created_at": now})
         entries = (previous["entries"] if previous else []) + additions
-        if len(entries) > MAX_SUMMARY_ENTRIES:
-            raise SummaryError("Summary capacity reached; no facts were discarded")
         candidate = {"version": version + 1,
                      "covered_through_id": sources[-1]["message_id"], "entries": entries}
-        summary_context(candidate)  # Validate the entire payload, including JSON overhead.
+        summary_context(candidate, visibility=visibility)  # Active payload includes JSON overhead.
         connection.executemany(
             """INSERT INTO memory_summary_entries
                (player_id, npc_id, source_message_id, statement, category,

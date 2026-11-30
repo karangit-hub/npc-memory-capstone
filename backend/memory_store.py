@@ -1,10 +1,13 @@
-"""Basic persistent chat history, scoped to each player/NPC pair."""
+"""Pair-scoped conversation storage, memory retrieval and context capture."""
 
 import re
 import sqlite3
 from contextlib import closing
 from heapq import nlargest
 from pathlib import Path
+
+from memory_lifecycle import active_visibility, lifecycle_snapshot, record_user_statement, source_is_active
+from assistant_provenance import assistant_available, capture_context, inspect_snapshot, save_provenance
 
 
 DEFAULT_DB_PATH = Path(__file__).resolve().with_name("conversation_memory.sqlite3")
@@ -59,19 +62,17 @@ def save_conversation(
     user_message: str,
     npc_reply: str,
     db_path: str | Path = DEFAULT_DB_PATH,
+    *,
+    context_provenance: dict | None = None,
 ) -> None:
     """Commit both sides of a successful exchange together, or neither."""
     with closing(sqlite3.connect(db_path)) as connection, connection:
-        connection.executemany(
-            """
-            INSERT INTO messages (player_id, npc_id, role, content)
-            VALUES (?, ?, ?, ?)
-            """,
-            [
-                (player_id, npc_id, "user", user_message),
-                (player_id, npc_id, "assistant", npc_reply),
-            ],
-        )
+        connection.execute("PRAGMA foreign_keys=ON")
+        statement = "INSERT INTO messages (player_id, npc_id, role, content) VALUES (?, ?, ?, ?)"
+        user_id = connection.execute(statement, (player_id, npc_id, "user", user_message)).lastrowid
+        assistant_id = connection.execute(statement, (player_id, npc_id, "assistant", npc_reply)).lastrowid
+        record_user_statement(connection, player_id, npc_id, user_id, user_message)
+        save_provenance(connection, player_id, npc_id, user_id, assistant_id, context_provenance)
 
 
 def get_recent_messages(
@@ -80,27 +81,36 @@ def get_recent_messages(
     limit: int = RECENT_MESSAGE_LIMIT,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> list[dict[str, str]]:
-    """Return the newest `limit` messages in oldest-to-newest order."""
+    """Filter the newest `limit` messages, then return them chronologically."""
     if limit < 0:
         raise ValueError("limit must be non-negative")
 
-    with closing(sqlite3.connect(db_path)) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
         return _get_recent_messages(connection, player_id, npc_id, limit)
 
 
 def _get_recent_messages(
     connection: sqlite3.Connection, player_id: str, npc_id: str, limit: int
 ) -> list[dict[str, str]]:
+    return [{"role": role, "content": content} for _, role, content in
+            _recent_rows(connection, player_id, npc_id, limit)]
+
+
+def _recent_rows(connection, player_id, npc_id, limit):
     rows = connection.execute(
         """
-        SELECT role, content FROM messages
+        SELECT id, role, content FROM messages
         WHERE player_id = ? AND npc_id = ?
         ORDER BY id DESC LIMIT ?
         """,
         (player_id, npc_id, limit),
     ).fetchall()
 
-    return [{"role": role, "content": content} for role, content in reversed(rows)]
+    visibility, memo = active_visibility(connection, player_id, npc_id), {}
+    return [(source_id, role, content) for source_id, role, content in reversed(rows)
+            if (role == "assistant" and assistant_available(connection, player_id, npc_id, source_id, visibility, memo))
+            or (role == "user" and source_is_active(source_id, content, visibility))]
 
 
 def get_chat_context(
@@ -109,7 +119,7 @@ def get_chat_context(
     query: str,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> tuple[list[dict[str, str]], list[dict[str, str | int]]]:
-    """Phase 1 interface: read recent and keyword context from one snapshot."""
+    """Read recent and keyword context from one snapshot."""
     history, memories, _summary = get_chat_context_with_summary(
         player_id, npc_id, query, db_path, include_summary=False
     )
@@ -142,12 +152,30 @@ def _chat_context_snapshot(connection, player_id, npc_id, query, include_summary
         # Local import keeps basic history initialization independent of summaries.
         from summary_store import _read_summary, normalized_statement, summary_context
 
-        summary = summary_context(_read_summary(connection, player_id, npc_id), history)
+        summary = summary_context(_read_summary(connection, player_id, npc_id), history,
+                                  visibility=active_visibility(connection, player_id, npc_id))
         represented = [normalized_statement(m["content"]) for m in history if m["role"] == "user"]
         if summary:
             represented.extend(normalized_statement(e["statement"]) for e in summary["entries"])
         memories = [m for m in memories if normalized_statement(m["content"]) not in represented]
     return history, memories, summary
+
+
+def get_generation_context(player_id, npc_id, query, db_path=DEFAULT_DB_PATH, *, include_summary=True):
+    """Capture generation inputs and their IDs in one short read transaction.
+
+    The legacy two- and three-value context interfaces remain unchanged. No
+    transaction stays open during model generation; publication validates hashes.
+    """
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
+        history, memories, summary = _chat_context_snapshot(connection, player_id, npc_id, query, include_summary)
+        rows = _recent_rows(connection, player_id, npc_id, RECENT_MESSAGE_LIMIT)
+        if history != [{"role": role, "content": content} for _, role, content in rows]:
+            from assistant_provenance import ProvenanceError
+            raise ProvenanceError("Captured history differs from supplied history")
+        capture = capture_context(connection, player_id, npc_id, query, rows, memories, summary)
+        return history, memories, summary, capture
 
 
 def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
@@ -164,12 +192,17 @@ def inspect_chat_context(player_id, npc_id, query, db_path, *, include_summary):
             (player_id, npc_id, RECENT_MESSAGE_LIMIT),
         ).fetchall()
         saved = _read_summary(connection, player_id, npc_id)
+        lifecycle = lifecycle_snapshot(connection, player_id, npc_id)
+        provenance = inspect_snapshot(connection, player_id, npc_id, [r[0] for r in reversed(rows) if r[1] == "assistant"])
     return {
         "player_id": player_id, "npc_id": npc_id, "query": query,
         "recent_messages": [dict(zip(("message_id", "role", "content"), row)) for row in reversed(rows)],
         "keyword_memories": memories, "summary_context": summary,
         "saved_summary": saved, "summary_context_enabled": include_summary,
         "summary_retention_review": review_summary_retention(saved),
+        "active_recent_messages": _history,
+        "memory_lifecycle": lifecycle,
+        "assistant_context_provenance": provenance,
         "context_kind": "preview_for_next_request",
     }
 
@@ -232,7 +265,8 @@ def get_relevant_memories(
     """
     if limit < 0 or max_chars < 0:
         raise ValueError("limit and max_chars must be non-negative")
-    with closing(sqlite3.connect(db_path)) as connection:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("BEGIN")
         return _get_relevant_memories(
             connection, player_id, npc_id, query, limit, max_chars
         )
@@ -264,13 +298,15 @@ def _get_relevant_memories(
         """,
         (player_id, npc_id, player_id, npc_id, RECENT_MESSAGE_LIMIT),
     )
+    visibility = active_visibility(connection, player_id, npc_id)
     # Stream the archive and retain only the best three candidates in memory.
     ranked = nlargest(
         limit,
         (
             (score, message_id, content)
             for message_id, content in rows
-            if (score := len(keywords & _keywords(content))) > 0
+            if source_is_active(message_id, content, visibility)
+            and (score := len(keywords & _keywords(content))) > 0
         ),
     )
 

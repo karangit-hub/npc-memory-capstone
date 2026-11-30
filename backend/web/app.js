@@ -39,7 +39,7 @@ function bubble(role, content, label) {
 function clearView() {
   log.replaceChildren();
   const notice = document.createElement("div"); notice.id = "empty-state"; notice.className = "empty-state";
-  const title = document.createElement("h3"); title.textContent = "A fresh view. The memories stay.";
+  const title = document.createElement("h3"); title.textContent = "Conversation view cleared";
   const text = document.createElement("p"); text.textContent = "No saved history was deleted. Your next messages will appear here.";
   notice.append(title, text); log.append(notice); error();
 }
@@ -68,6 +68,9 @@ async function preview(loadHistory = false) {
     byId("keyword-data").textContent = JSON.stringify(data.keyword_memories, null, 2);
     byId("saved-data").textContent = JSON.stringify(data.saved_summary, null, 2);
     byId("summary-data").textContent = JSON.stringify(data.summary_context, null, 2);
+    byId("lifecycle-data").textContent = data.memory_lifecycle === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.memory_lifecycle, null, 2);
+    byId("active-recent-data").textContent = data.active_recent_messages === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.active_recent_messages, null, 2);
+    byId("provenance-data").textContent = data.assistant_context_provenance === undefined ? "Unavailable — restart the backend." : JSON.stringify(data.assistant_context_provenance, null, 2);
     byId("retention-data").textContent = Array.isArray(data.summary_retention_review)
       ? JSON.stringify(data.summary_retention_review, null, 2)
       : "Retention review unavailable. Restart the backend to load the updated code.";
@@ -77,14 +80,15 @@ async function preview(loadHistory = false) {
     byId("memory-state").textContent = "Preview refreshed from SQLite. It describes the next request, not the previous reply.";
     if (loadHistory && !busy) {
       log.replaceChildren();
-      if (!data.recent_messages.length) clearView();
-      for (const item of data.recent_messages) bubble(item.role, item.content, item.role === "user" ? pair.player_id : pair.npc_id);
+      const visible = data.active_recent_messages || data.recent_messages;
+      if (!visible.length) clearView();
+      for (const item of visible) bubble(item.role, item.content, item.role === "user" ? pair.player_id : pair.npc_id);
       log.scrollTo({top: log.scrollHeight, behavior: "instant"});
     }
   } catch (e) {
     if (version !== previewVersion || pairVersion !== identityVersion) return;
     byId("memory-state").textContent = `Memory preview unavailable: ${e.message}`;
-    for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data"]) byId(id).textContent = "Unavailable — refresh to read current data.";
+    for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data", "provenance-data"]) byId(id).textContent = "Unavailable — refresh to read current data.";
   }
 }
 function changeIdentity() {
@@ -93,7 +97,7 @@ function changeIdentity() {
   const pair = identity();
   byId("chat-title").textContent = pair.npc_id || "Choose an NPC";
   byId("pair-label").textContent = `Player: ${pair.player_id || "(required)"} · NPC: ${pair.npc_id || "(required)"}`;
-  for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data"]) byId(id).textContent = "Loading this player's data…";
+  for (const id of ["recent-data", "keyword-data", "saved-data", "summary-data", "retention-data", "lifecycle-data", "active-recent-data", "provenance-data"]) byId(id).textContent = "Loading this player's data…";
   byId("recent-count").textContent = ""; byId("keyword-count").textContent = "";
   clearView(); input.value = ""; preview(true);
 }

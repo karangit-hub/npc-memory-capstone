@@ -281,6 +281,19 @@ class ChatTests(unittest.TestCase):
         self.llm_chat.assert_awaited_once()
         self.assertNotIn("format", self.llm_chat.await_args.kwargs)
 
+    def test_fact_question_prioritizes_saved_evidence_before_uncertainty(self):
+        self.seed_saved_summary("My sister's name is Mira.", "relationship")
+        with patch.object(main, "SUMMARY_CONTEXT_ENABLED", True):
+            response = self.ask(message="What is my sister's name?")
+        self.assertEqual(response.status_code, 200)
+        messages = self.llm_chat.await_args.kwargs["messages"]
+        system = messages[0]["content"]
+        self.assertLess(system.index("If they supply the answer"), system.index("If evidence is unavailable"))
+        self.assertIn("Only when reporting a prior conversation question", system)
+        self.assertIn("answer fact questions instead of restating their wording", system)
+        self.assertNotIn("Mira", system)
+        self.assertIn("Mira", messages[-2]["content"])
+
     def test_summary_context_can_be_disabled_and_keyword_retrieval_still_works(self):
         self.seed_saved_summary("My favorite weapon is a silver spear.")
         with patch.object(main, "SUMMARY_CONTEXT_ENABLED", False):
