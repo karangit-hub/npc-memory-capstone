@@ -1,0 +1,491 @@
+
+\documentclass[conference]{IEEEtran}
+
+% --------------------------------
+% PACKAGES
+% --------------------------------
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{float}
+\usepackage{balance}
+
+% --------------------------------
+% TITLE
+% --------------------------------
+\title{
+Persistent Memory for LLM-Powered NPCs\\
+Unity Integration and Evaluation of MemoryRepository
+}
+
+% --------------------------------
+% AUTHORS
+% --------------------------------
+\author{
+\IEEEauthorblockN{
+Karan Patel, Rajan Singh, Aftab Ansari
+}
+\IEEEauthorblockA{
+Fairleigh Dickinson University \\
+CSCI 6806:Capstone Project\\
+Vancouver, British Columbia, Canada
+}
+}
+
+% --------------------------------
+% DOCUMENT
+% --------------------------------
+\setlength{\textfloatsep}{5pt}
+\setlength{\floatsep}{5pt}
+\setlength{\intextsep}{5pt}
+\begin{document}
+
+\maketitle
+
+% ================================================
+% ABSTRACT
+% ================================================
+
+\begin{abstract}
+
+ Large language models, also known as LLMs, are being used more and more to create non‑player characters or NPCs, in video games.. Keeping NPCs consistent and personal is hard because NPCs often forget player‑specific details from earlier chats. This project solves that problem by building a memory system for LLM‑powered NPCs. The system brings together a hosted Qwen3 8B language model, a FastAPI backend, SQLite storage and a Unity game world. It lets NPCs look back at conversations and manage memories with actions like correction, suppression, restoration and protection, giving players a smoother, more aware interaction.
+
+The team tested the system with automated backend tests and a few live player sessions. The automated test suite passed 188 tests. In a memory‑recall test, the NPC remembered **all five** player facts that had been stored. Other tests looked at how the system kept memories separate for each player, how well it could fetch old information after many unrelated chats and how well it could correct wrong memories. These results show that persistent memory can be added to LLM‑powered NPCs. The small number of live tests, the use of simple keyword searches for history and the uneven response times show that there is still work to do. The project gives a base for building steady NPC interactions and future work will look at better ways to pull memories, test more widely and speed up the system.
+
+\end{abstract}
+
+% ================================================
+% INTRODUCTION
+% ================================================
+
+\clearpage
+\section{Introduction}
+
+% # I. INTRODUCTION
+
+NPCs are a vital part of any interactive game, providing information to the player, guiding them and adding to the story. The standard approach to NPC interaction has been the use of dialogue trees and scripted responses. This has of course resulted in very predictable behaviour from the Npcs. The problem with this is that they're not really capable of dealing with anything outside of the pre-defined dialogue paths and can't have a genuine conversation with the player. The advent of Large Language Models has opened up the possibility of creating NPCs that can actually have a conversation with the player. The issue with LLMS is that they have very limited context and so will often forget what's been said in the course of the conversation. This can result in the player asking the same questions over and over again, the NPC being unable to answer the question appropriately or the conversation simply falling apart. Getting over this particular hurdle is key to the creation of NPCs that can have a genuinely meaningful and personal interaction with the player.
+
+Persistent memory offers a potential route around these issues. Work on Generative Agents has shown how the use of stored observations and memory retrieval can lead to more plausible agent behaviour [2]. MemGPT looks at memory management techniques which enable a language model to go beyond the confines of its immediate context [3]. MemoryRepository for AI NPC (by Zheng et al. [1]) is an approach to NPC memory management that makes use of short term memory, long term memory, summarisation and forgetting. These are all useful in principle but there are practical problems with implementing persistent memory in an interactive game environment. The issues of storage, retrieval, player specific information and how it would be integrated with dialogue generation all come into play. In particular the problem of retrieving the relevant historical information without pulling in some irrelevant context is a key one.
+
+This project looks at the development of a persistent memory system for LLM-powered NPCs, with MemoryRepository as the primary basis for the research. The prototype links Unity (which provides the interactive environment) to a Python FastAPI backend which is responsible for the memory operations and the language model requests. The backend uses the locally hosted Qwen3 8B model via Ollama and SQLite for persistent conversation storage. Beyond simple retrieval of the most recent messages, the implementation includes retrieval based on historical keywords, explicitly generated and source validated memory summaries, controlled memory suppression and restoration, correction tracking and assistant response provenance. Conversations are separated out by player and NPC to maintain separate interaction histories. The various mechanisms are intended to allow previously shared information to be available across interactions whilst also limiting the amount of irrelevant context that is included. The implementation takes a number of the mechanisms from MemoryRepository rather than being a full re-implementation of that system.
+
+The main research question that this project is looking at is whether persistent memory mechanisms can improve an LLM powered NPC's ability to remember information that has been previously shared and to maintain a consistent conversation over multiple interactions. The project also looks at the practical behaviour and limitations of the memory operations themselves, namely historical retrieval, memory lifecycle and summary based context.
+
+The main contributions of this work are:
+
+- Development of a locally hosted LLM powered NPC backend using FastAPI, Ollama and Qwen3 8B.
+- Implementation of persistent conversation storage and player- and NPC-specific memory isolation via SQLite.
+- Integration of historical keyword based retrieval with explicitly generated, source validated memory summaries.
+- Implementation of controlled memory suppression, memory restoration, correction tracking and assistant response provenance.
+- Development of a Unity based village environment to showcase player interaction with a number of NPCs via the backend.
+- Development of an experimental evaluation framework to assess memory recall, response accuracy, contextual consistency and response time.
+
+This project provides a practical basis on which to investigate persistent memory in interactive NPC systems and to assess the merits and drawbacks of various memory management schemes.
+
+% ================================================
+% BACKGROUND
+% ================================================
+
+\clearpage
+
+\section{Background}
+
+\subsection{Large Language Models}
+
+Large Language Models (LLMs) are models which utilise neural networks to understand and produce natural language. The majority of LLMs are built using a Transformer model. This works by utilising ‘attention’ so that the model can analyse and detect links between elements within a dataset. As a result, the model can effectively select pertinent data from various sections of an input dataset. LLMs can be used for a variety of functions, including question-answering, summarising and chatbot functionality – and do not require specific models to be produced for each function.
+
+Within chatbot functionality, an LLM is provided with prompts which include both guidance and contextual information. It can then produce suitable replies using this information. Unfortunately, the amount of information accessible to the model is restricted by what is referred to as its ‘context window’. Thus, if information is not given to the model within a prompt it may not be accessible to it when it is asked to provide a new reply. For situations where continual access to information is necessary, additional memory functionality must be implemented.
+
+\subsection{Non-Player Characters in Video Games}
+
+Non-Player Characters (NPCs) are computer-controlled characters which can give information and help players to achieve goals within a video game. They can also be involved in game quests and influence a game’s storyline. Typically, NPCs are programmed using a static set of dialogue, scripts or condition based logic. Although these allow for consistent NPC behaviour, they can also limit the types of conversation that can occur between the player and NPC.
+
+Another option for NPC dialogue is to utilise large language models (LLMs). Unlike conventional methods, LLMs can create realistic dialogue for an NPC which is contextually relevant to both the player’s input and the application environment. Again, an NPC must have access to appropriate information from past player-NPC interactions to ensure smooth communication. If an NPC does not possess long-term memory then it may forget things that were discussed previously, and could even give conflicting information at different times. Therefore, having long-term memory is a key consideration when developing NPCs to engage in extended player-NPC communication.
+
+\subsection{Persistent Memory in LLM-Based Agents}
+
+External memory can be used by an application to keep information outside of an LLMs context. Specific historically relevant information can therefore be both recorded and accessed at a later point. As opposed to a models context which holds the information provided to it for generation, information can be stored externally and thus accessed in different conversation threads and/or sessions.
+
+Information management is often one key aspect of memory using agents. Information can firstly be recognised as valuable and then stored in external memory. Later, if historic context is required, relevant information is identified from memory and added to a prompt. In this way, agents are able to provide good continuity, but do not need to reference the whole conversation history in each prompt.
+
+Persistent memory can cause problems. Data can cease to be current and there can be redundancy. Information can also become inappropriate and conflicting with more recent data. Mechanisms need to be in place to allow data to be filtered, changed, accessed and even restricted. This is especially so within NPC environments where data relating to one character should not inadvertently be accessible by another.
+
+\subsection{Short-Term and Long-Term Memory Management}
+
+An LLM can use short term memory to refer back to recent exchanges. Usually, this includes the most up-to-date messages which have been sent by both the player and the NPC. This therefore enables the LLM to recognise what is currently being discussed, and to reply appropriately. However, as there is a restriction on how much can be inputted, including the complete conversation history each time can cause a prompt to become lengthy, which will in turn slow processing speed. Thus, it can be beneficial to store a limited set of most up-to-date messages so that recent conversation can still effectively be referenced.
+
+Long term memory is used to store specific information which could continue to be of value even when no longer included within a prompt due to having been excluded from recent conversation history. Such information can encompass a players’ likes and any personal details divulged by them. Furthermore, significant occurrences from past conversations can also be recorded here. In contrast to short term memory, information must be located within long term memory in order to determine what is pertinent to the current message. This can then be incorporated into a prompt along with recent conversation history.
+
+Figure~\ref{fig:memory_architecture} demonstrates the interaction between short and long term memory. Short term memory is utilised to reference recent conversation whereas long term memory enables specific information from past conversations to be accessed. Together, these facilitate an NPC referencing both recent and historical information.
+
+\begin{figure}[t!]
+    \centering
+\includegraphics[
+    width=0.82\columnwidth,
+height=1.05in,
+    keepaspectratio
+]
+    {figures/group7_figure2_memory_architecture.pdf}
+    \caption{Conceptual architecture of short-term and long-term memory in an LLM-powered NPC.}
+    \label{fig:memory_architecture}
+\end{figure}
+
+\subsection{MemoryRepository and Memory Lifecycle Management}
+
+A ‘MemoryRepository’ has been designed for an AI non-player character (NPC) so that information can be managed. Within the repository there is consideration of both short and long term memory which can be utilised in order to maintain flow within a conversation. The system can also utilise functions including a summariser and a suppressor so that information can be appropriately analysed and provided by an NPC. This underpins knowledge about how an NPC can effectively store and manage information, without continually analysing an entire conversation.
+
+Memory can both be stored, edited based on fresh information given by a player and also hidden so that it no longer affects an NPCs responses. Information can also be summarised to allow previously encountered data to be analysed in a more succinct manner. Suppression is key as continual storage of all information can lead to responses which include obsolete and/or contradictory details.
+
+Figure~\ref{fig:system_architecture} illustrates the schematic overview of the project. It shows the interdependencies between the player, Unity game environment, back-end, language model and long-term storage. Back-end functionality is distinguished from the interactive game environment and handles message analysis, memory and response generation.
+
+\begin{figure}[t!]
+    \centering
+    \includegraphics[
+  width=0.82\columnwidth,
+height=1.05in,
+    keepaspectratio
+]
+    {figures/group7_figure1_system_architecture.pdf}
+    \caption{High-level architecture connecting the Unity NPC environment, backend services, language model, and persistent storage.}
+    \label{fig:system_architecture}
+\end{figure}
+
+\subsection{Implementation Technologies}
+
+Unity is used as the platform for a player to interact with an NPC. It can both display and model the NPC along with supporting the interaction mechanism. Additionally, the backend is developed using Python and the FastAPI framework so that it can expose HTTP endpoints that accept and respond to player input. This therefore enables the frontend and memory aspects of the system to be separated.
+
+A local instance of Ollama is used to run our language model. We utilise the Qwen3 8B model to produce the NPC’s responses. SQLite is used for long-term storage of conversation and memory data. The backend then accesses this stored information and constructs contextual information for input into the language model. These tools thus form the basis upon which to explore long-term memory within an LLM enabled NPC.
+
+
+% Paste subsection content here.
+
+% ================================================
+% RELATED WORK
+% ================================================
+
+\clearpage
+
+\section{Related Work}
+
+Approaches to enabling LLM agents to overcome context constraints include memory based methods, layered contexts, and memory tailored to game NPCs. An overview of three key pieces of work is provided and their benefits and drawbacks analysed with respect to the current system.
+
+\subsection{Experience-Based Memory and Reflection}
+
+Park et al. [2] developed Generative Agents, a system that utilises agents powered by an LLM to emulate human-like behaviour. Memories are recorded in natural language form and information is retrieved according to recency, significance and relevance. Reflection is then used to derive abstract knowledge and, alongside planning, this informs decision making. One key benefit of this system is that it can relate previous memories to future decision making, to enable appropriate and context-sensitive behaviour. Although this system provides effective memory and behaviour functionality, the added functionality of memory, reflection and planning means that the system is further developed and computationally more intensive. Crucially, this system was mainly developed for simulating human social behaviours and not for managing memory for game NPCs.
+
+\subsection{Hierarchical Memory and Context Management}
+
+MemGPT [3] was developed to overcome the restricted context window size of LLMs. Information can be moved between an external memory and the model context, so that agents can interact using information outside of the context window. Key benefits of this system are that it provides an organised methodology for managing memory and can utilise more information without needing to embed an entire conversation history within the prompt. However, as with Generative Agents, MemGPT was not explicitly developed for managing game NPC memory. Further still, its layered memory structure necessitates further synchronisation of memory functions and the model.
+
+\subsection{Memory Systems for AI NPCs}
+
+MemoryRepository [1] was developed to manage memory for NPCs powered by LLMs. To help overcome LLMs’ struggle to retain information during lengthy conversations, this system includes both short and long term memory. Memory is managed within three sections – Memory Room, memory interaction and memory refreshing. Short and long term memory are both housed within a Memory Room. Memory interaction then facilitates information retrieval. Finally, memory refreshing encompasses both memory forgetting and augmentation, and is used to manage information in memory.
+
+Whilst short term memory provides a detailed account of recent conversation, long term memory contains more high level and abridged records of prior conversation. Up to ten rounds of conversation can be recorded in short term memory. During memory refreshing, relevant information is condensed and migrated to long term memory, whilst less pertinent information is subsequently forgotten. Thus, this method of managing memory both effectively regulates memory and retains potentially valuable information for later use. Crucially, unlike MemGPT and Generative Agents, MemoryRepository was explicitly developed for facilitating NPC interaction. In addition, the authors analysed the accuracy of memory information retrieval, human likeness, context sensitivity and the correctness of responses for NPCs.
+
+Although highly relevant, to implement MemoryRepository, its memory, interaction and refreshing functionality must also be implemented. Moreover, the inclusion of memory refresh and optimisation strategies further adds to the complexity of implementation. As the model, test environment and conversational data used in the original work were specific to that study, it is not possible to simply assume that the results will be applicable to implementations using alternative models and/or hardware. For this project, MemoryRepository is our core point of reference. We explore the real-world implementation of some MemoryRepository memory related functionality using a local language model and modulable backend. Rather than seeking to fully replicate the previously discussed works, we concentrate on assessing our modulable implementation and its potential for incorporation within a Unity NPC environment.
+
+\subsection{Research Gap and Project Positioning}
+
+Whilst the aforementioned works each adopt differing methods for managing memory, Generative Agents prioritises memory information retrieval and reflection; MemGPT emphasises layered context; and MemoryRepository is explicitly developed for managing AI NPC memory. However, to embed these memory related features within a local game environment, there is a need to effectively balance information retrieval, memory management and response production, along with considering implementation complexity. For this project, we explore the real-world implementation of some memory functionality within a local environment. Again using a modulable backend, we incorporate features inspired by MemoryRepository such as recent conversation retrieval, keyword based historical information retrieval, summary provision and memory management. Rather than seeking to fully replicate the previously discussed works, we concentrate on analysing our modulable implementation and its potential for incorporation within a Unity NPC environment.
+
+\subsection{Comparison of Existing Approaches}
+
+Various methods are used to overcome memory constraints. Generative Agents utilises recollection and analysis and MemGPT utilises multi-layered memory. MemoryRepository is particularly pertinent as it was designed for NPC use and contains short and long term memory along with abstraction and a forgetting function.
+
+Whilst primarily basing itself on MemoryRepository,Rather than reproducing their complete architectures, this project evaluates selected memory mechanisms through a modular local backend designed for Unity NPC integration.
+
+% ================================================
+% METHODOLOGY
+% ================================================
+
+\clearpage
+
+
+
+\section{Methodology}
+
+\subsection{System Architecture}
+
+This system uses a client-server approach to interface between a Unity game and Python server. Unity is used to interact with the game, whilst the server is responsible for analysing dialogue and for storing and accessing information. HTTP requests are sent between the client and server, and are analysed by FastAPI \cite{fastapi}. Each request includes a player and NPC ID and message. These are analysed by the server to identify the relevant dialogue information. The server then formulates the prompt that is provided to the language model and sends back the resulting output. As a result, the game and language model can function independently of one another, as can information storage.
+
+\subsection{Development Environment and Technologies}
+
+Qwen3 8B is the language model and is run locally using Ollama \cite{ollama,qwen3}. The server is coded in Python and communicates via FastAPI. Information is stored in an SQLite database. Unity is used to create the interactive NPC. The experiments were carried out on a Windows 11 computer with an Intel Iris Xe integrated graphics card. Table~\ref{tab:environment} outlines the software and hardware that was used to replicate the system.
+
+\begin{table}[t]
+\centering
+\caption{Development Environment and Technologies}
+\label{tab:environment}
+\footnotesize
+\begin{tabular}{|p{0.36\columnwidth}|p{0.54\columnwidth}|}
+\hline
+\textbf{Component} & \textbf{Configuration} \\ \hline
+Operating system & Windows 11 \\ \hline
+Processor graphics & Intel Iris Xe Graphics \\ \hline
+Programming language & Python 3.12 \\ \hline
+Backend framework & FastAPI \\ \hline
+Language model & Qwen3 8B \\ \hline
+Model runtime & Ollama 0.40.19 \\ \hline
+Model storage size & Approximately 5.2 GB \\ \hline
+Database & SQLite \\ \hline
+Game engine & Unity 6000.3.27f2 \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Memory Implementation}
+
+The memory system includes both short- and long-term memory, as well as manually-produced summaries. The backend can query up to 10 most recent messages for a given player and/or NPC. Historical user messages are queried in SQLite using free-text search. Normalised and stop-word filtered terms are then compared and up to 3 related message segments are returned (together not exceeding 1,500 characters). Long-term memory is manually produced and checked for accuracy in relation to original dialogue before being shared.
+
+Memory management functions are also supported by the backend such as blocking, unblocking, editing and source attribution. Blocking inhibits access to certain information without removing the associated messages. Information can subsequently be unblocked. Table~\ref{tab:memory} outlines the types of memory along with their settings.
+
+\begin{table}[t]
+\centering
+\caption{Memory Components and Configurations}
+\label{tab:memory}
+\footnotesize
+\begin{tabular}{|p{0.34\columnwidth}|p{0.56\columnwidth}|}
+\hline
+\textbf{Component} & \textbf{Implementation} \\ \hline
+Short-term memory & Latest 10 messages \\ \hline
+Historical memory & SQLite keyword-based retrieval \\ \hline
+Retrieval limit & 3 excerpts; 1,500 characters \\ \hline
+Long-term summaries & Explicit source-validated summaries \\ \hline
+Suppression & Controlled memory withholding \\ \hline
+Restoration & Reactivation of eligible memory \\ \hline
+Correction tracking & Explicit correction links \\ \hline
+Response provenance & Available-context records \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Experimental Procedure}
+
+There is a POST /chat endpoint on the back-end. It takes a player, an NPC and message. The back-end identifies the relevant memory context, generates a prompt and then passes this to Qwen3 8B (using Ollama). It saves the chat. Isolated test databases are used along with fake model replies to test data storage, player separation, past message access, summary accuracy and memory management. Real model testing is conducted using the Qwen3 8B model that has been installed locally. This assesses an NPCs ability to remember, amend and reference information between messages. HTTP request response times are analysed. The Unity application is where the interactive NPC is shown. Back-end testing is where controlled testing outcomes are obtained.
+% ================================================
+% EVALUATION
+% ================================================
+
+\clearpage
+
+
+
+\section{Evaluation}
+
+\subsection{Experimental Setup}
+
+The persistent memory functionality was assessed through automated and functional testing of the LLM driven NPC (Arthur). Windows 11, Python 3.12.10, FastAPI, SQLite and Ollama 0.40.19 (running the Qwen3 8B model) were all used within the evaluation. The evaluation assessed the backend, memory recall, player isolation, long term memory, memory lifecycle and response time.
+
+Automated testing was undertaken using pytest. Individual test databases were utilised and mock model outputs were also used where appropriate to ensure that testing could be conducted without relying on the language model. Functional testing of memory recall was performed with the locally hosted Qwen3 8B model. Response time was analysed by conducting HTTP POST requests to the backend \texttt{/chat} and using PowerShell’s \texttt{Measure-Command} to log the total response time. This enabled both the behaviour of the backend and Arthur to be analysed.
+
+\subsection{Backend Reliability Testing}
+
+Across all automated backend tests 188 tests were successfully completed and there were no test failures. The entire test process took around 21.84 seconds. There was one test ‘warning’ which had no effect on test success. This therefore confirms that all tested backend functionality functioned as expected. Testing was conducted on the database, API and memory management functionality.
+
+Within the memory lifecycle test file, 44 (of which 6 were sub-tests) tests were successfully completed in 4.40 seconds. Again, these tests are not in addition to the total 188 tests, but rather are a section of them. Testing focussed on memory initialisation, blocking, unblocking, amendment, validation and database saving. Test success therefore suggests that the memory lifecycle functionality was successful at passing automated testing. However, this does not confirm that it will always function as expected within all situations.
+
+Figure~\ref{fig:backend_tests} displays the results of the full set of automated backend tests. Since no test failures were encountered then all tests were successfully completed. The test warning had no effect on this.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=\columnwidth]{figures/figure1_backend_tests.png}
+
+\caption{Results of the complete backend automated test suite: 188 passed and zero failed.}
+
+\label{fig:backend_tests}
+
+\end{figure}
+
+\subsection{Memory Recall Evaluation}
+
+A memory recall experiment was undertaken to assess if Arthur could access memory relating to a given player. During the interaction, a player was prompted for and provided their favourite colour, favourite food, home town, favourite sport and favourite programming language. Arthur was then questioned about each of these.
+
+Arthur was able to successfully recall all 5 data points and so had a recall accuracy of 100\%. Recall accuracy can be calculated as:
+
+\[
+\text{Recall Accuracy} =
+\frac{\text{Correct Answers}}{\text{Total Questions}}\times100
+\]
+
+\[
+=\frac{5}{5}\times100=100\%.
+\]
+
+Figure~\ref{fig:memory_recall} shows the outcomes of the memory recall testing. Each data point could be recalled and so the system was able to successfully access and present relevant information to the language model to enable accurate responses to be generated. Thus the memory recall functionality was successful in this interaction. However, only 5 questions were asked in this one functional test. Therefore the 100\% recall accuracy should not be used as a broad indication of the system’s memory recall performance for different players, interactions and data.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=\columnwidth]{figures/figure2_memory_recall.png}
+
+\caption{Observed memory recall results across five stored player facts.}
+
+\label{fig:memory_recall}
+
+\end{figure}
+
+\subsection{Player Memory Isolation}
+
+A player isolation experiment was performed to assess whether a player’s memory could be accessed using a different player identity. Firstly, Player A added some specific test text to their memory. Then Player B attempted to access this text using a different player identity. Arthur responded that this information was not available for Player B. When the original player identity was re-entered, Arthur recognised that the information was present and was able to successfully re-access the text following a clarification.
+
+Figure~\ref{fig:player_isolation} graphically summarises the player isolation experiment and its results. This suggests that memory access is indeed dependent on the relevant player identity. It is important that a player’s memory is not inadvertently accessed by another player. The behaviour observed is in line with the intended player isolation functionality implemented within the backend.
+
+Yet only one functional player isolation test was undertaken. Thus it cannot be concluded that robust isolation is provided for all players, NPCs and memory management functionality. Further functional testing with varying player and NPC identities and memory information would be necessary to more fully assess player isolation.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=\columnwidth]{figures/figure3_player_isolation.png}
+
+\caption{Observed sequence of the cross-player memory isolation experiment.}
+
+\label{fig:player_isolation}
+
+\end{figure}
+
+\subsection{Long-Term Memory Retrieval}
+
+A long term memory experiment was conducted to assess if Arthur could access previously stored information despite further, unrelated, interaction. Initially, a player added information regarding their first school, Green Valley School. Five unrelated messages were then sent and Arthur was then questioned about the previously stored data.
+
+Arthur was able to successfully access the information relating to the player’s first school even after the further messages. Figure~\ref{fig:long_term_retrieval} graphically summarises the flow of this experiment. This demonstrates that memory information can be accessed beyond just the most recent interaction. It also shows an example of how past information can be used to further inform responses, despite this information no longer being part of the most up-to-date messages.
+
+As mentioned, this experiment is of particular relevance to the implemented search functionality as Arthur was able to access the relevant information. Yet, as with memory recall, one successful access does not confirm general accuracy or semantic comprehension. Further functional testing with alternative question phrasing, extended interactions and varied memory information locations would be required to more fully assess long term memory access.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=\columnwidth]{figures/figure4_long_term_retrieval.png}
+
+\caption{Successful retrieval of a stored fact after five unrelated messages.}
+
+\label{fig:long_term_retrieval}
+
+\end{figure}
+
+\subsection{Memory Lifecycle Evaluation}
+
+Automated testing was used to analyse memory lifecycle functionality, again using individual SQLite databases. Testing was undertaken to determine if specific memory information could be blocked and then unblocked for appropriate access. Further tests assessed amendment links, validation and database saving functionality.
+
+All 44 memory lifecycle tests were successfully completed with no test failures. Figure~\ref{fig:lifecycle_tests} summarises the test results. As shown by the donut graph, all lifecycle tests were successfully completed. This therefore confirms that blocking and unblocking functioned as expected during automated testing. Blocking ensured that specific memory information was not accessed within appropriate retrieval and summarising operations and unblocking enabled suitable memory information to be accessed.
+
+Blocking and unblocking therefore offer a method of managing which memory information can be accessed to inform responses. The test results also confirm that the implemented memory lifecycle functionality successfully passed validation and saving tests. Nevertheless, as with other automated testing, these results were obtained under controlled testing conditions and so were not independently demonstrated using the language model within a real-world setting for all memory lifecycle functionality.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=0.75\columnwidth]{figures/figure5_lifecycle_tests.png}
+
+\caption{Results of the dedicated memory lifecycle test suite: 44 passed and zero failed.}
+
+\label{fig:lifecycle_tests}
+
+\end{figure}
+
+\subsection{Response Time Analysis}
+
+Five live requests were made to Arthur via the backend \texttt{/chat} endpoint and the response time for each was analysed. PowerShell’s \texttt{Measure-Command} was used to log the total response time for each request. The response times were 22.105, 3.592, 11.146, 19.325 and 11.378 seconds.
+
+The average response time was approximately 13.51 seconds:
+
+\[
+\bar{T} =
+\frac{1}{5}\sum_{i=1}^{5}T_i
+= 13.51\text{ seconds}.
+\]
+
+Figure~\ref{fig:response_times} graphically displays the response times for each request. A dashed line has been added to show the average. The shortest response time was around 3.59 seconds and the longest was approximately 22.10 seconds. This therefore suggests that there was significant variation in the response times.
+
+Whilst the analysed response times represent the total time taken for an HTTP request, they also include the time taken for Arthur to process information and for communication to occur. As such, they are not simply reflective of the time taken for the language model to infer information. Potential factors affecting response time include both language model inference and system resources. However, within this experiment these individual effects have not been analysed. Moreover, with only 5 requests analysed, it is not possible to confidently ascertain a performance benchmark. Controlled re-testing would be necessary to further analyse response time consistency and determine primary causes of variation.
+
+\begin{figure}[t]
+
+\centering
+
+\includegraphics[width=\columnwidth]{figures/figure6_response_times.png}
+
+\caption{Elapsed HTTP response time for five live NPC requests. The dashed line represents the mean of approximately 13.51 seconds.}
+
+\label{fig:response_times}
+
+\end{figure}
+
+In summary, it has been shown that the backend successfully passed automated testing. Arthur also successfully undertook the memory recall, player isolation and long term memory functional tests. Automated testing further confirmed that the implemented blocking and unblocking functionality was successful. However, variation in the 5 analysed response times was noted. Taken together, these results confirm that the implemented persistent memory functionality can work within the tested environment. Nonetheless, given that only a small number of functional tests and response times were analysed, further experimentation is required to fully ascertain system performance and scalability.
+
+\subsection{Automated Test Execution Time}
+
+
+Analysis was undertaken into the run time for the automated back end tests. The full back end test set (which had 188 successful tests) ran in around 21.84 seconds. The memory life cycle specific test set comprised 44 successful tests and ran in 4.40 seconds. This is shown in Figure~\ref{fig:test_execution_time}.
+
+As the memory life cycle test set does not test as many elements of the back end as the full test set, it has a shorter run time. The memory life cycle tests concentrated on memory allocation, deallocation, re-allocation, error management and validation. The full test set also tested additional back end elements such as data saving, loading and API features. Therefore, this analysis highlights the difference in run times between the full validation test set and the memory life cycle test set. However, as the memory life cycle tests are sub-set of the full test set, these should not be viewed as separate test sets and so cannot be used to directly assess the systems’ efficiency. In addition, the automated test run times do not equate to the response times that occur in real time when NPCs interact with a system.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]
+    {figures/figure9_test_execution_time.png}
+    \caption{Execution time of the complete backend test suite and its dedicated lifecycle test subset.}
+    \label{fig:test_execution_time}
+\end{figure}
+% DISCUSSION
+% ================================================
+
+\clearpage
+\section{Discussion}
+
+
+Results have highlighted that a memory can be successfully implemented for a LLM-driven NPC. During initial recall, Arthur successfully retrieved the five facts presented by a player. Additionally, Arthur was able to successfully retrieve a memory from five intermediately related messages in the long-term memory experiment. This suggests that memories can be retained outside of immediate conversational exchanges. With regard to the project’s aim, these results confirm that it is viable to incorporate a memory function into a self-hosted LLM-driven NPC. Nevertheless, the limited number of working tests must be recognised and so the results cannot currently be used to broadly assess memory efficacy.
+
+The player isolation experiment provided preliminary evidence that conversation information can be separated using player identifiers. Arthur responded that he was unable to locate a specific token for a particular player when a second player attempted to access it. This is crucial in a multi-player setting so that a player does not have access to information relating to another player. Furthermore, automated life-cycle testing revealed that it was possible to hide and then reveal specific memory locations without erasing the underlying dialogue. Finally, Arthur was shown to be able to adapt his preferences in response to player feedback regarding prior dialogue. Therefore, the system enables a range of key memory functions to be fulfilled.
+
+The project is also connected to the work described in Related Work. As well as employing memory recall, Generative Agents utilises reflection and planning to enable realistic agent behaviours. MemGPT concentrates on context organisation. As previously mentioned, MemoryRepository was central to this project’s research and is dedicated to managing both short and long-term memory for LLM-driven NPCs. Similar to these works, this project has implemented key memory functions for an NPC, such as dialogue recall, memory recall, summarisation and life-cycle control. However, rather than replicating the full structures of previous work, this project has opted to implement a modular structure, incorporating FastAPI, SQLite, Ollama and Qwen3 8B. This therefore offers a realistic means of investigating memory within a self-hosted Unity setting. Whilst this project does not currently confirm that its memory implementation outperforms previous works, it does confirm that key memory functions can effectively be implemented within the project’s development setting.
+
+Despite the successful outcomes of the project, there are still areas which could be improved. Firstly, due to the limited test groups, the experiments investigating real-time recall, isolation and long-term memory recall do not permit assessment of how diverse players, NPCs and dialogue types might affect system performance. Secondly, a controlled investigation to compare a baseline system with no memory, a short-term memory system, a memory recall system and the full memory system has yet to be undertaken. Thus, it is not currently possible to assess the extent to which the added functionality of long-term memory improves upon systems with reduced memory functionality. Thirdly, the memory recall process depends on keyword recognition and so may not successfully locate relevant information if a player rephrases or uses alternative vocabulary to that initially presented. Moreover, unlike in all dialogue exchanges, summary creation is manually instigated and cross-referenced against source dialogue. Finally, the mean duration for the five tested HTTP requests was around 13.51 seconds, although there was appreciable variation between them. These timings encompass the whole request process and so do not specifically reflect the time taken by the language model to generate responses. Additional research is warranted to ascertains whether the current response times are appropriate for real-time gaming.
+
+Were the project to continue for the next six months, initial future work would involve undertaking a more extensive controlled investigation. Multiple memory systems should be tested with consistent dialogues. Where possible, the test data should incorporate further facts, varying information types, reworded queries and multiple player information and test participants. Secondly, the memory recall function could be enhanced by adding embedding-based recall so that pertinent information can more effectively be located even if a player’s query does not utilise the same keywords as the original information. Thirdly, memory summarisation, conflict resolution, feedback logging and life-cycle processes require further testing within the full Unity environment. Finally, database, back-end and model generation times should be analysed independently and the response-time distributions assessed for both sequential and simultaneous requests.
+
+As a whole, this project has shown that it is viable to embed long-term dialogue and memory life-cycle functionality within a self-hosted LLM-driven NPC. Initial results suggest that the implemented memory solution is beneficial within the investigated settings. Moreover, areas for enhancement were highlighted, including memory recall, test scope and response times. Further extensive controlled research and additional integration testing are needed before wider conclusions can be drawn regarding the efficacy of this memory solution within interactive gaming settings.
+%================================================
+% CONCLUSION
+% ================================================
+
+\clearpage
+\section{Conclusion}
+
+This project developed and evaluated a persistent memory system for LLM-powered non-player characters (NPCs) to address the challenge of retaining player-specific information across conversations. Using a locally hosted Qwen3 8B model with FastAPI, SQLite, and Unity, the system supported both recent conversation context and historical memory retrieval. It also implemented memory-management operations, including correction, suppression, and restoration. Preliminary experiments demonstrated successful retrieval of five previously stored facts, recall of information after five unrelated messages, and separation of conversation information using different player identifiers. Automated testing recorded 188 passing backend tests with no failures, including 44 memory lifecycle tests. Although further improvements are needed in retrieval flexibility, experimental coverage, and response performance, the results demonstrate the feasibility of integrating persistent memory management into LLM-powered NPC interactions. This implementation provides a foundation for developing more consistent and context-aware game characters, with future work focusing on broader evaluation, improved memory retrieval, and performance optimization.
+
+% ================================================
+% APPENDIX A
+% ================================================
+
+\clearpage
+\appendices
+\section{GitHub LaTeX Source Directory}
+
+% Replace this placeholder with your actual GitHub screenshot.
+% Upload the screenshot into the figures folder.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]
+{figures/github_latex_source.png}
+\caption{Top-level latex\_source directory in the Group 7 GitHub repository.}
+\label{fig:github_source}
+\end{figure}
+
+% ================================================
+% REFERENCES
+% ================================================
+
+\clearpage
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
